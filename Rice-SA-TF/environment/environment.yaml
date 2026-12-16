@@ -1,0 +1,20 @@
+name: rice-sa-tf
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.11
+  - numpy>=1.24
+  - scipy>=1.10
+  - pandas>=2.0
+  - openpyxl>=3.1
+  - python-docx>=1.1
+  - matplotlib>=3.7
+  - networkx>=3.1
+  - pyyaml>=6.0
+  - requests>=2.31
+  - snakemake-minimal>=7.32
+  - pip
+  - pip:
+      - pytest>=7.4

@@ -1,0 +1,160 @@
+project:
+  name: Rice_SA_TF
+  species: Oryza sativa
+  # 主注释：MSU/RGAP release 7（基于 IRGSP-1.0，基因 ID 为 LOC_Os）
+  genome_version: MSU7_IRGSP-1.0
+  description: 基于启动子 motif 反向筛选水稻 SA 合成通路候选调控转录因子
+
+input:
+  gene_list: input/target_genes.csv
+
+databases:
+  root: database
+  msu:
+    base_url: https://rice.uga.edu/pub/data/Eukaryotic_Projects/o_sativa/annotation_dbs/pseudomolecules/version_7.0/all.dir
+    locus_info: all.locus_brief_info.7.0
+    gff3: all.gff3
+    genome: all.chrs.con
+    cds: all.cds
+    pep: all.pep
+    go: all.GOSlim_assignment
+    interpro: all.interpro
+    pfam: all.pfam
+  ensembl:
+    release: 57
+    gff3: Oryza_sativa.IRGSP-1.0.57.gff3.gz
+  # RAP-DB 作为交叉验证层（不替换 MSU7 主注释）
+  rapdb:
+    release: "2026-02-05"
+    base_url: https://rapdb.dna.naro.go.jp/download/archive
+    rap_msu: rapdb/RAP-MSU_2026-02-05.txt.gz
+    annotation: rapdb/IRGSP-1.0_representative_annotation_2026-02-05.tsv.gz
+    gtf: rapdb/IRGSP-1.0_representative_transcript_exon_2026-02-05.gtf.gz
+    tss_tolerance_bp: 200
+  jaspar:
+    release: "2024"
+    meme: JASPAR2024_plants.meme
+    meta: jaspar_meta.tsv
+
+promoter:
+  upstream_lengths: [500, 2000, 3000]
+  primary_length: 2000
+  downstream_length: 0
+  # TSS 定义：代表转录本 5' 端（有 5'UTR 注释时取 UTR 外端）
+  tss_definition: representative_transcript_5prime
+
+motif:
+  # builtin = 内置 PWM 扫描（纯 Python，无需外部依赖）
+  # fimo    = 调用 MEME Suite FIMO（若已安装）
+  backend: builtin
+  pvalue_threshold: 0.0001
+  fdr_threshold: 0.05
+  scan_both_strands: true
+  # promoter_set | genome | uniform
+  background: promoter_set
+  pseudocount: 1.0
+  # PWM 扫描并行进程数；0 或不设表示自动（min(cpu_count, motif 数)）
+  # worker 内部自行编码序列（进程间只传字符串），单个 worker 约 1 GB，按物理核数设置为宜
+  n_workers: 8
+  # 核心启动子元件不作为 TF 候选证据（TATA/CAAT 等）
+  exclude_core_elements_from_evidence: true
+  # 随机背景启动子富集检验（判断短元件的普遍性 vs 特异性）
+  background_test:
+    enabled: true
+    # 背景层 1：GC 匹配的随机基因组窗口
+    # 说明：扫描成本约 0.44 ms/(motif×序列)；10000 条约需 4 分钟，
+    # 可按算力调高，结果会写入 background_enrichment.tsv
+    n_promoters: 10000
+    # 背景层 2：GC 匹配的非目标基因启动子
+    n_promoter_genes: 2000
+    gc_tolerance: 0.03
+    seed: 20260101
+    # 置换检验次数（密度置换零分布）
+    # 50,000 次使 p 下限降到 2e-5；按 805 个 PWM 做 BH 时，
+    # 即使最显著的 motif 也能达到 q≈0.016，避免 10,000 次时 q 下限 0.08 的死角。
+    n_permutations: 50000
+
+expression:
+  # 数据来源：EBI Expression Atlas 批量下载目录（离线可重跑：文件已存在则跳过下载）
+  enabled: true
+  dataset: E-GEOD-67588
+  auto_search: true
+  species: Oryza sativa
+  search_keywords:
+    - salicyl
+    - pathogen
+    - defen
+    - biotic
+    - xanthomonas
+    - magnaporthe
+    - blast
+    - elicitor
+  contrast:
+    factor: infect
+    control: mock
+  de:
+    min_cpm: 1.0
+    min_fc: 1.0
+    fdr: 0.05
+  correlation_methods: [pearson, spearman]
+  correlation_threshold: 0.6
+  fdr_threshold: 0.05
+  min_samples: 8
+  # 三病原 meta-共表达（2026-11-16）：Xoc + Xoo(PRJDB13649) + 稻瘟(PRJNA523846)
+  # 启用后 Module 5 共表达维度消费 TF_target_correlation_meta.xlsx；
+  # 旧口径（仅 Xoc）结果保留作稳定性对照
+  meta_coexpression: true
+  # 共表达并行进程数；0 或不设表示自动
+  n_workers: 0
+  # SA 直接处理 RNA-seq：PRJNA882606（水稻根尖，500 μM SA vs mock，WT 3v3）
+  sa_rnaseq:
+    enabled: true
+    accession: PRJNA882606
+    counts: database/expression/PRJNA882606/gene_counts.tsv
+    design: database/expression/PRJNA882606/design.tsv
+    case: SA
+    control: mock
+    min_cpm: 1.0
+    min_fc: 1.0
+    fdr: 0.05
+
+integration:
+  weights:
+    motif: 0.35
+    coexpression: 0.35
+    differential_expression: 0.20
+    functional_annotation: 0.10
+  # motif 维度内部：PWM 扫描与策展顺式元件的合成比例
+  motif_layers:
+    cis_element_weight: 0.25
+    # 仅有策展元件支持、无 PWM 支持时的折减系数（避免简并元件被高估）
+    cis_only_factor: 0.6
+  # 缺失证据不补 0；按证据覆盖度分层后在层内排序
+  strategy: coverage_stratified_rank_sum
+  # 排名稳定性：窗口 × 掩蔽 × 背景模型 × 权重扰动
+  stability:
+    enabled: true
+    windows: ["2000", "500", "3000", "2000_masked"]
+    n_dirichlet: 200
+    dirichlet_alpha: 15
+    top_n: 5
+  # TF × target 直接结合证据（人工策展，缺失不补 0）
+  direct_evidence:
+    enabled: true
+    path: database/regulation/direct_evidence.tsv
+  tier_cutoffs:
+    tier1: 3
+    tier2: 10
+  shortlist:
+    max_per_target: 3
+    max_per_family: 1
+    min_abs_r: 0.6
+    max_fdr: 0.05
+    # 激活假设优先：每个目标内先排正相关，负相关保留但标注方向
+    prefer_positive: true
+
+output:
+  figures: true
+  excel: true
+  pdf_report: true
+  dpi: 300

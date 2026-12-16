@@ -1,0 +1,11 @@
+# 本地凭据（含 NCBI API key，不入库）
+Rice-SA-TF/config/ncbi.env
+
+# Python 缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 系统文件
+.DS_Store
+Thumbs.db

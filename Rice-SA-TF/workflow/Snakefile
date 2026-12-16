@@ -1,0 +1,76 @@
+"""Rice-SA-TF 工作流（Snakemake 封装）。
+
+run_pipeline.py 是主入口；本文件用于需要断点续跑、并行或集群调度的场景：
+    snakemake --cores 8 --use-conda --rerun-incomplete
+每个 rule 复用同一份 config.yaml，不重复实现分析逻辑。
+"""
+
+configfile: "config/config.yaml"
+
+PY = "python run_pipeline.py --config config/config.yaml"
+
+rule all:
+    input:
+        "results/06_report/Rice_SA_TF_Final_Report.pdf",
+
+rule module1_gene_annotation:
+    output:
+        "results/01_gene_information/gene_evidence_report.xlsx",
+        "results/01_gene_information/promoter_inputs.tsv",
+    log:
+        "logs/module1.log",
+    shell:
+        PY + " --modules 1 2> {log}"
+
+rule module2_promoter:
+    input:
+        "results/01_gene_information/promoter_inputs.tsv",
+    output:
+        "results/02_promoter/promoter_quality_control.xlsx",
+        "results/02_promoter/promoter_2000bp.fa",
+    log:
+        "logs/module2.log",
+    shell:
+        PY + " --modules 2 2> {log}"
+
+rule module3_motif:
+    input:
+        "results/02_promoter/promoter_2000bp.fa",
+    output:
+        "results/03_motif/FIMO_results.tsv",
+        "results/03_motif/TF_target_matrix.xlsx",
+    log:
+        "logs/module3.log",
+    shell:
+        PY + " --modules 3 2> {log}"
+
+rule module4_expression:
+    input:
+        "results/03_motif/TF_target_matrix.xlsx",
+    output:
+        "results/04_expression/expression_status.tsv",
+    log:
+        "logs/module4.log",
+    shell:
+        PY + " --modules 4 2> {log}"
+
+rule module5_integration:
+    input:
+        "results/03_motif/FIMO_results.tsv",
+        "results/04_expression/expression_status.tsv",
+    output:
+        "results/05_integration/candidate_TF_ranking.xlsx",
+    log:
+        "logs/module5.log",
+    shell:
+        PY + " --modules 5 2> {log}"
+
+rule module6_report:
+    input:
+        "results/05_integration/candidate_TF_ranking.xlsx",
+    output:
+        "results/06_report/Rice_SA_TF_Final_Report.pdf",
+    log:
+        "logs/module6.log",
+    shell:
+        PY + " --modules 6 2> {log}"
