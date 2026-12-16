@@ -335,3 +335,28 @@ def test_build_plan_primer_reconstruction():
         t_r = rev[:-len(pref)]
         assert revcomp(t_f) == t_r and len(t_f) >= 19
         assert row["gg_pair"].startswith(("B-R/", "2/", "3/"))
+
+
+def test_coknock_4cassette_outputs_consistent():
+    """Four-cassette co-knockout vector design: 2 gene pairs x 4 cassettes."""
+    out = ROOT / "results" / "09_crispr" / "coknock_4cassette"
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    assert len(plan) == 8
+    vectors = {}
+    for row in plan:
+        vectors.setdefault(row["vector_id"], []).append(row)
+    assert len(vectors) == 2
+    for vid, rows in vectors.items():
+        rows.sort(key=lambda r: int(r["cassette_no"]))
+        # 4 cassettes, 2 guides per gene, promoters distinct, GG pairing n=4
+        assert [r["cassette_no"] for r in rows] == ["1", "2", "3", "4"]
+        genes = [r["candidate"] for r in rows]
+        assert genes[0] == genes[1] and genes[2] == genes[3] and genes[0] != genes[2]
+        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c", "OsU3", "OsU6b"]
+        assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/3", "3/4", "4/B-L"]
+        for row in rows:
+            fwd, rev = method2_primers(row["promoter"], row["protospacer"])
+            assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
+            exp = "ok" if row["protospacer"][0] == PROMOTER_START_BASE[row["promoter"]] else "mismatch"
+            assert row["start_base_rule"] == exp
