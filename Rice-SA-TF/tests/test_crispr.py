@@ -360,3 +360,24 @@ def test_coknock_4cassette_outputs_consistent():
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
             exp = "ok" if row["protospacer"][0] == PROMOTER_START_BASE[row["promoter"]] else "mismatch"
             assert row["start_base_rule"] == exp
+
+
+def test_high_assoc_2cassette_outputs_consistent():
+    """Single-gene 2-cassette vectors for the remaining high-association TFs."""
+    out = ROOT / "results" / "09_crispr" / "high_assoc_2cassette"
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    assert len(plan) == 10
+    vectors = {}
+    for row in plan:
+        vectors.setdefault(row["vector_id"], []).append(row)
+    assert len(vectors) == 5
+    for vid, rows in vectors.items():
+        rows.sort(key=lambda r: int(r["cassette_no"]))
+        assert [r["cassette_no"] for r in rows] == ["1", "2"]
+        assert len({r["candidate"] for r in rows}) == 1
+        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c"]
+        assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/B-L"]
+        for row in rows:
+            fwd, rev = method2_primers(row["promoter"], row["protospacer"])
+            assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
