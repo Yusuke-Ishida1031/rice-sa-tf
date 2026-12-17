@@ -614,6 +614,20 @@ def check_vectors(rep):
     other_g = read_tsv(OTHER_A / "guides_selected.tsv") if (OTHER_A / "guides_selected.tsv").exists() else []
     base_genes = {r["candidate"] for r in base_g}
     other_genes = {r["candidate"] for r in other_g}
+    # 载体结果目录可能不在当前分支（main 只保留前期数据）：全部缺失时跳过 VEC-2..4
+    if not any((p / "vector_plan.tsv").exists()
+               for p in (COK, HA, OTHER)):
+        rep.info("VEC-2", "VEC", "vector plan coverage",
+                 "no vector result dirs on this branch (expected on main); skipped")
+        rep.info("VEC-3", "VEC", "coknock_4cassette structure & summary consistency",
+                 "vector results absent; skipped")
+        rep.info("VEC-4-high_assoc_2cassette", "VEC",
+                 "high_assoc_2cassette structure & summary consistency",
+                 "vector results absent; skipped")
+        rep.info("VEC-4-other_family_high_assoc", "VEC",
+                 "other_family_high_assoc structure & summary consistency",
+                 "vector results absent; skipped")
+        return
     fails = []
     if not ge3 <= (base_genes | other_genes):
         fails.append(("missing", ",".join(sorted(ge3 - (base_genes | other_genes)))))
