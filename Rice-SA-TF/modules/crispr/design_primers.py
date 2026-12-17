@@ -73,8 +73,8 @@ AMP_COLS = [
 ]
 
 
-def load_selected():
-    path = OUT_DIR / "guides_selected.tsv"
+def load_selected(path=None):
+    path = Path(path) if path else OUT_DIR / "guides_selected.tsv"
     rows = []
     with open(path, encoding="utf-8") as fh:
         for row in csv.DictReader(fh, delimiter="\t"):
@@ -86,11 +86,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--method", default="method2",
                     choices=["method2", "method1", "both"])
+    ap.add_argument("--guides-tsv", default="",
+                    help="optional custom guides_selected.tsv")
+    ap.add_argument("--out-dir", default="",
+                    help="optional output directory (default results/09_crispr)")
+    ap.add_argument("--flank", type=int, default=600,
+                    help="amplicon primer search flank around the target (bp, default 600)")
     args = ap.parse_args()
+    flank = args.flank
     methods = {"method2", "method1"} & ({args.method} if args.method != "both"
                                         else {"method2", "method1"})
+    out_dir = Path(args.out_dir) if args.out_dir else OUT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    selected = load_selected()
+    selected = load_selected(args.guides_tsv)
     log(f"{len(selected)} selected guides")
     by_tf = {}
     for r in selected:
@@ -150,14 +159,14 @@ def main():
         for r in rows:
             chrom = r["chrom"]
             gs, ge = int(r["guide_start"]), int(r["guide_end"])
-            seq = genome[chrom][max(0, gs - 1 - FLANK): ge + FLANK]
-            off = max(0, gs - 1 - FLANK)   # 0-based start of seq in chrom
+            seq = genome[chrom][max(0, gs - 1 - flank): ge + flank]
+            off = max(0, gs - 1 - flank)   # 0-based start of seq in chrom
             t_lo = gs - off                # 1-based within seq
             t_hi = ge - off
             pairs = design_amplicon(
                 seq,
-                (max(1, t_lo - FLANK), max(1, t_lo - 120)),
-                (min(len(seq), t_hi + 120), min(len(seq), t_hi + FLANK)),
+                (max(1, t_lo - flank), max(1, t_lo - 120)),
+                (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
                 n_pairs=PAIRS_PER_TF,
             )
             # SQ 引物必须完整落在该 guide 全部扩增子内部：
@@ -227,15 +236,15 @@ def main():
                                      r["rev_name"], r["rev_seq"],
                                      f"genotyping rev (chrom {r['chrom']}:{r['rev_pos']})"))
 
-    with open(OUT_DIR / "primers_order.tsv", "w", newline="", encoding="utf-8") as fh:
+    with open(out_dir / "primers_order.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, ORDER_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(order_rows)
-    with open(OUT_DIR / "build_plan.tsv", "w", newline="", encoding="utf-8") as fh:
+    with open(out_dir / "build_plan.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, PLAN_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(plan_rows)
-    with open(OUT_DIR / "amplicon_primers.tsv", "w", newline="", encoding="utf-8") as fh:
+    with open(out_dir / "amplicon_primers.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, AMP_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(amp_rows)

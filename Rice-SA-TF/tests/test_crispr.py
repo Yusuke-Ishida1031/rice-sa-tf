@@ -381,3 +381,29 @@ def test_high_assoc_2cassette_outputs_consistent():
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
+
+
+def test_other_family_high_assoc_outputs_consistent():
+    """11 other-family >=3-target TFs: phase A + 2-cassette vectors."""
+    out = ROOT / "results" / "09_crispr" / "other_family_high_assoc"
+    sel = list(csv.DictReader(open(out / "phaseA" / "guides_selected.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    assert len(plan) == 22
+    assert len({r["candidate"] for r in sel}) == 11
+    assert all(r["in_domain"] == "yes" for r in sel if r["candidate"] != "LOC_Os02g45054")
+    assert all(float(r["off_max_cfd"]) <= 0.6 for r in sel)
+    vectors = {}
+    for row in plan:
+        vectors.setdefault(row["vector_id"], []).append(row)
+    assert len(vectors) == 11
+    for vid, rows in vectors.items():
+        rows.sort(key=lambda r: int(r["cassette_no"]))
+        assert [r["cassette_no"] for r in rows] == ["1", "2"]
+        assert len({r["candidate"] for r in rows}) == 1
+        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c"]
+        assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/B-L"]
+        for row in rows:
+            fwd, rev = method2_primers(row["promoter"], row["protospacer"])
+            assert row["primer_fwd"] == fwd and row["primer_rev"] == rev

@@ -216,19 +216,16 @@ def annotate_off_rows(t_sel, off_sites, gene_ix, by_locus, cand_set, fam_off,
     return rows
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--families", default="WRKY,AP2/ERF,bZIP")
-    args = ap.parse_args()
-    families = [f.strip() for f in args.families.split(",") if f.strip()]
+def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
+    """Phase A core: design guides for an explicit candidate set.
 
+    candidates: [(locus, family, symbol)]; members: locus -> dict with
+    isoform_used / pfam_domain / domain_start / domain_end keys;
+    paralogs: locus -> [(homolog_locus, class, identity)].
+    """
     log("loading candidates / annotations")
-    candidates = load_candidates(families)
-    members = load_phenotype_members()
     tx_all = load_transcripts()
     by_locus = load_locus_transcripts(tx_all)
-    pfam = load_pfam()
-    paralogs = load_paralog_map()
     brief = load_brief_annotation()
     cand_set = {c[0] for c in candidates}
     log(f"{len(candidates)} candidates")
@@ -256,7 +253,8 @@ def main():
     log(f"index built: {len(index.index):,} PAM sites")
 
     gene_ix = GeneIndex(tx_all)
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     all_rows, sel_rows, off_rows, sum_rows = [], [], [], []
     for locus, family, symbol in candidates:
@@ -516,7 +514,7 @@ def main():
             row["selected"] = "yes" if id(t) in sel_ids else "no"
             all_rows.append(row)
 
-    write_outputs(all_rows, sel_rows, off_rows, sum_rows)
+    write_outputs(all_rows, sel_rows, off_rows, sum_rows, out_dir)
     log(f"done: {len(sum_rows)} TFs, {len(sel_rows)} guides, "
         f"{len(off_rows)} off-target rows")
 
@@ -530,29 +528,77 @@ def _open_gz(path):
                 yield fh
 
 
-def write_outputs(all_rows, sel_rows, off_rows, sum_rows):
-    out_all = OUT_DIR / "guides_all_scored.tsv.gz"
+def write_outputs(all_rows, sel_rows, off_rows, sum_rows, out_dir=OUT_DIR):
+    out_dir = Path(out_dir)
+    out_all = out_dir / "guides_all_scored.tsv.gz"
     with _open_gz(out_all) as fh:
         w = csv.DictWriter(fh, ALL_COLS, delimiter="\t", extrasaction="ignore")
         w.writeheader()
         w.writerows(all_rows)
 
-    with open(OUT_DIR / "guides_selected.tsv", "w", newline="",
+    with open(out_dir / "guides_selected.tsv", "w", newline="",
               encoding="utf-8") as fh:
         w = csv.DictWriter(fh, SEL_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(sel_rows)
 
-    with _open_gz(OUT_DIR / "off_targets_selected.tsv.gz") as fh:
+    with _open_gz(out_dir / "off_targets_selected.tsv.gz") as fh:
         w = csv.DictWriter(fh, OFF_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(off_rows)
 
-    with open(OUT_DIR / "candidate_summary.tsv", "w", newline="",
+    with open(out_dir / "candidate_summary.tsv", "w", newline="",
               encoding="utf-8") as fh:
         w = csv.DictWriter(fh, SUM_COLS, delimiter="\t")
         w.writeheader()
         w.writerows(sum_rows)
+
+
+def load_candidate_tsv(path):
+    """Custom candidate table (locus, family, symbol, isoform_used,
+    pfam_domain, domain_start, domain_end) -> (candidates, members)."""
+    candidates, members = [], {}
+    with open(path, encoding="utf-8") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            locus = row["locus"]
+            candidates.append((locus, row["family"], row.get("symbol", "")))
+            members[locus] = row
+    return candidates, members
+
+
+def load_homolog_tsv(path):
+    """Custom homolog table (same columns as homologs_per_TF.tsv) -> paralog map."""
+    out = {}
+    with open(path, encoding="utf-8") as fh:
+        for row in csv.DictReader(fh, delimiter="\t"):
+            out.setdefault(row["candidate"], []).append(
+                (row["homolog_locus"], row["class"], float(row["identity"])))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--families", default="WRKY,AP2/ERF,bZIP")
+    ap.add_argument("--candidates-tsv", default="",
+                    help="optional custom candidate TSV (locus, family, symbol, "
+                         "isoform_used, pfam_domain, domain_start, domain_end)")
+    ap.add_argument("--homologs-tsv", default="",
+                    help="optional custom paralog table "
+                         "(same columns as homologs_per_TF.tsv)")
+    ap.add_argument("--out-dir", default="",
+                    help="optional output directory (default results/09_crispr)")
+    args = ap.parse_args()
+
+    if args.candidates_tsv:
+        candidates, members = load_candidate_tsv(args.candidates_tsv)
+        paralogs = load_homolog_tsv(args.homologs_tsv) if args.homologs_tsv else {}
+    else:
+        families = [f.strip() for f in args.families.split(",") if f.strip()]
+        candidates = load_candidates(families)
+        members = load_phenotype_members()
+        paralogs = load_paralog_map()
+    out_dir = Path(args.out_dir) if args.out_dir else OUT_DIR
+    run_design(candidates, members, paralogs, out_dir)
 
 
 if __name__ == "__main__":
