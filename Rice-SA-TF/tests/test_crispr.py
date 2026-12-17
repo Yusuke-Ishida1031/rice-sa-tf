@@ -917,4 +917,22 @@ def test_phaseA_domain_fix_audit_outputs():
     assert any(r["place_rank_changed"] == "yes" for r in rec)
 
 
+def test_changed_slot_review_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseA_changed_slot_review"
+    if not (base / "changed_slots_biological_review.tsv").exists():
+        pytest.skip("changed-slot biological review not generated")
+    changed = list(csv.DictReader(open(
+        base / "changed_slots_biological_review.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    non_dom = list(csv.DictReader(open(
+        base / "non_domain_selection_review.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(changed) == 28 and len(non_dom) == 7
+    assert all(r["baseline_version"].startswith("vfinal2") for r in changed)
+    assert all(r["baseline_version"].startswith("vfinal2") for r in non_dom)
+    assert any(r["new_domain_edge_status"] == "strict_inside" for r in changed)
+    assert any(r["new_domain_edge_status"] == "within_30bp_window" for r in changed)
+    assert all(r["why_non_domain"] for r in non_dom)
+
+
 
