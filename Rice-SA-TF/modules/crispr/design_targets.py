@@ -251,6 +251,14 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
     v2.10 baseline behaviour exactly).
     """
     log("loading candidates / annotations")
+    if ot_key == "deepspcas9":
+        from on_target_deep import deepspcas9_available
+        if not deepspcas9_available():
+            raise SystemExit(
+                "ot_key=deepspcas9 requires modules/crispr/data/deepspcas9.onnx "
+                "(ONNX, input [N,30,4] one-hot ACGT 30mer). See on_target_deep.py "
+                "for the weight-acquisition status; refusing to silently fall "
+                "back to a different ranking model.")
     tx_all = load_transcripts()
     by_locus = load_locus_transcripts(tx_all)
     brief = load_brief_annotation()
