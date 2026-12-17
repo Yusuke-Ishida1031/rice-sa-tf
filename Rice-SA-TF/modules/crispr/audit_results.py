@@ -899,6 +899,27 @@ def main():
         check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, other_guides, other_off,
                              other_sum, other_hom, set(other_sum), "OTHER")
 
+    cok_guides = read_tsv(COK / "guides_selected.tsv") if (COK / "guides_selected.tsv").exists() else []
+    if cok_guides:
+        cok_genes = {g["candidate"] for g in cok_guides}
+        cok_partner = {
+            "LOC_Os12g02440": "LOC_Os11g02520",
+            "LOC_Os11g02520": "LOC_Os12g02440",
+            "LOC_Os09g25060": "LOC_Os09g25070",
+            "LOC_Os09g25070": "LOC_Os09g25060",
+        }
+        cok_sum = {}
+        for g in cok_genes:
+            row = dict(base_sum[g])
+            row["cocut_partners"] = cok_partner.get(g, row.get("cocut_partners", ""))
+            cok_sum[g] = row
+        _guide_checks(rep, genome, tx_all, by_locus, cok_guides, cok_sum,
+                      cok_genes, "COK")
+        cok_off = read_gz_tsv(COK / "off_targets_selected.tsv.gz") if (COK / "off_targets_selected.tsv.gz").exists() else []
+        if cok_off:
+            check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, cok_guides, cok_off,
+                                 cok_sum, base_hom, set(base_sum), "COK")
+
     # ---- PRIM / AMP ------------------------------------------------------
     check_primers(rep, gno_map, BASE / "build_plan.tsv", BASE / "primers_order.tsv",
                   BASE / "amplicon_primers.tsv", "baseline")

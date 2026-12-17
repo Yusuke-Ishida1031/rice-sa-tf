@@ -361,6 +361,18 @@ def _guide_out_row(meta_row, guide_no):
 def write_outputs(selected, meta, cache, out_dir):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # annotation context used by the audit (host candidate flag / paralog class)
+    cand_set = set()
+    cs_path = ROOT / "results" / "09_crispr" / "candidate_summary.tsv"
+    if cs_path.exists():
+        with open(cs_path, encoding="utf-8") as fh:
+            cand_set = {r["candidate"] for r in csv.DictReader(fh, delimiter="\t")}
+    hom_map = {}
+    hom_path = ROOT / "results" / "08_homology" / "homologs_per_TF.tsv"
+    if hom_path.exists():
+        with open(hom_path, encoding="utf-8") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                hom_map.setdefault(r["candidate"], {})[r["homolog_locus"]] = r["class"]
     guide_rows, off_rows = [], []
     for sel in selected:
         pair = sel["pair"]
@@ -371,11 +383,14 @@ def write_outputs(selected, meta, cache, out_dir):
                 guide_rows.append(_guide_out_row(m, i))
         for m in [x["a"], x["b"], y["a"], y["b"]]:
             p = partner_map([pair])[m["locus"]]
-            for h in cache[m["key"]]:
-                if h["host"] == m["locus"] and h["mm"] == 0:
-                    continue
-                from design_targets import _mm_positions
+            hits = sorted(
+                [h for h in cache[m["key"]]
+                 if not (h["host"] == m["locus"] and h["mm"] == 0)],
+                key=lambda h: -h["cfd"])[:30]
+            from design_targets import _mm_positions
+            for h in hits:
                 pos = _mm_positions(m["protospacer"], h["off"])
+                host = h["host"] or ""
                 off_rows.append({
                     "candidate": m["locus"], "family": m["family"],
                     "symbol": m["symbol"], "protospacer": m["protospacer"],
@@ -383,12 +398,16 @@ def write_outputs(selected, meta, cache, out_dir):
                     "off_guide_start": h["start"], "off_guide_end": h["end"],
                     "off_strand": h["strand"], "off_pam": h["pam"],
                     "off_protospacer": h["off"], "mismatches": h["mm"],
-                    "mismatch_desc": "", "cfd": h["cfd"],
-                    "off_seed_mm": sum(1 for k in pos if 12 <= k <= 19),
+                    "mismatch_desc": ";".join(
+                        f"{k + 1}{m['protospacer'][k]}>{h['off'][k]}"
+                        for k in pos),
+                    "cfd": h["cfd"],
+                    "off_seed_mm": sum(1 for k in pos if 8 <= k <= 19),
                     "mit_hit": round(mit_hit_score(pos), 6),
-                    "host_locus": h["host"] or "",
+                    "host_locus": host,
                     "host_region": h["region"],
-                    "host_paralog_class": "", "host_is_candidate": "",
+                    "host_paralog_class": hom_map.get(m["locus"], {}).get(host, ""),
+                    "host_is_candidate": "yes" if host in cand_set else "no",
                     "cocut": "yes" if h["host"] == p else "no",
                 })
     with open(out_dir / "guides_selected.tsv", "w", newline="",
