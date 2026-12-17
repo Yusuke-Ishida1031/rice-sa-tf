@@ -133,6 +133,15 @@ def _oligo_ok(seq):
     return True
 
 
+def _in_windows(seq, windows):
+    """True when an oligo (or its reverse complement) occurs exactly in any
+    excluded genomic window (used to avoid primers shared with a paralog)."""
+    if not windows:
+        return False
+    rc = revcomp(seq)
+    return any(seq in w or rc in w for w in windows)
+
+
 def _scan_primers(seq, lo, hi, direction="F", min_pos=0, max_pos=None):
     """Candidate primer oligos (20-24 nt) with 5' start inside [lo, hi]
     (1-based within seq, direction F expands rightwards, R leftwards)."""
@@ -163,24 +172,27 @@ def _scan_primers(seq, lo, hi, direction="F", min_pos=0, max_pos=None):
     return out
 
 
-def design_amplicon(seq_region, left_span, right_span, n_pairs=6):
+def design_amplicon(seq_region, left_span, right_span, n_pairs=6,
+                    exclude_windows=None):
     """Primer pairs flanking the target window.
 
     seq_region: uppercase genomic fragment; coordinates 1-based within it.
     left_span / right_span: (lo, hi) allowed primer 3'-anchor positions.
+    exclude_windows: optional genomic sequences (e.g. close-paralog locus) that
+    a primer oligo must not match exactly, so the pair is locus-specific.
     Returns up to n_pairs dicts sorted by score (Tm closeness to 60 + product
     length closeness to 1200).
     """
     fwd_c = []
     for s, ln, ol, d in _scan_primers(seq_region, left_span[0], left_span[1], "F"):
-        if _oligo_ok(ol):
+        if _oligo_ok(ol) and not _in_windows(ol, exclude_windows):
             fwd_c.append((s, ln, ol))
     rev_c = []
     for s, ln, ol, d in _scan_primers(seq_region, right_span[0], right_span[1], "R"):
         # _scan_primers 的 R 候选是基因组合成片段（结合窗），实际反向引物寡核苷酸
         # 是其反向互补；质量过滤与输出都必须用真实 oligo（2026-11-25 审计修复）
         oligo = revcomp(ol)
-        if _oligo_ok(oligo):
+        if _oligo_ok(oligo) and not _in_windows(oligo, exclude_windows):
             rev_c.append((s, ln, oligo))
     cands = []
     for fs, fl, fo in fwd_c:
@@ -213,7 +225,8 @@ def design_amplicon(seq_region, left_span, right_span, n_pairs=6):
 
 
 def design_seq_primer(seq_region, target_start, target_end, strand,
-                      lo=100, hi=300, min_left=0, max_right=None):
+                      lo=100, hi=300, min_left=0, max_right=None,
+                      exclude_windows=None, avoid_seqs=None):
     """One internal Sanger primer reading through the target site.
 
     Prefers a forward primer upstream of the target (reads on the same strand
@@ -241,7 +254,9 @@ def design_seq_primer(seq_region, target_start, target_end, strand,
                 if not _fwd_ok(start, ln):
                     continue
                 ol = seq_region[start - 1:start - 1 + ln]
-                if len(ol) == ln and _oligo_ok(ol):
+                if (len(ol) == ln and _oligo_ok(ol)
+                        and not _in_windows(ol, exclude_windows)
+                        and ol not in (avoid_seqs or set())):
                     return {"role": "seq", "dir": "F", "pos": start,
                             "len": ln, "seq": ol, "tm": tm_gc(ol)[0]}
         for end in range(min(n, target_end + lo), min(n, target_end + hi, max_right) + 1):
@@ -251,7 +266,9 @@ def design_seq_primer(seq_region, target_start, target_end, strand,
                     continue
                 # R 方向候选是结合窗；真实寡核苷酸为其反向互补（2026-11-25 修复）
                 ol = revcomp(seq_region[end - ln:end])
-                if len(ol) == ln and _oligo_ok(ol):
+                if (len(ol) == ln and _oligo_ok(ol)
+                        and not _in_windows(ol, exclude_windows)
+                        and ol not in (avoid_seqs or set())):
                     return {"role": "seq", "dir": "R", "pos": pos,
                             "len": ln, "seq": ol, "tm": tm_gc(ol)[0]}
     else:
@@ -262,7 +279,9 @@ def design_seq_primer(seq_region, target_start, target_end, strand,
                 if not _rev_ok(pos, ln):
                     continue
                 ol = revcomp(seq_region[end - ln:end])
-                if len(ol) == ln and _oligo_ok(ol):
+                if (len(ol) == ln and _oligo_ok(ol)
+                        and not _in_windows(ol, exclude_windows)
+                        and ol not in (avoid_seqs or set())):
                     return {"role": "seq", "dir": "R", "pos": pos,
                             "len": ln, "seq": ol, "tm": tm_gc(ol)[0]}
         for start in range(max(1, target_start - hi, min_left),
@@ -271,7 +290,9 @@ def design_seq_primer(seq_region, target_start, target_end, strand,
                 if not _fwd_ok(start, ln):
                     continue
                 ol = seq_region[start - 1:start - 1 + ln]
-                if len(ol) == ln and _oligo_ok(ol):
+                if (len(ol) == ln and _oligo_ok(ol)
+                        and not _in_windows(ol, exclude_windows)
+                        and ol not in (avoid_seqs or set())):
                     return {"role": "seq", "dir": "F", "pos": start,
                             "len": ln, "seq": ol, "tm": tm_gc(ol)[0]}
     return None

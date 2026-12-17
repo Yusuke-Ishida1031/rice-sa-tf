@@ -45,9 +45,8 @@ PAIRS = [
         "vector_id": "COK01",
         "genes": ["LOC_Os12g02440", "LOC_Os11g02520"],
         "note": ("near-identical redundant pair; dual-knockout decision v1.5. "
-                 "Genotyping caveat: LOC_Os12g02440-2F1/2R1 = LOC_Os11g02520-2F1/2R1 "
-                 "(identical oligos) and several SQ primers match both loci; "
-                 "T0 interpret the two target genes jointly."),
+                 "Genotyping: locus-specific primer pairs selected by excluding "
+                 "oligos that match the partner locus window."),
     },
     {
         "vector_id": "COK02",
@@ -123,17 +122,40 @@ def _vector_digest(protospacers):
     return "MluI", f"vector digest: MluI; {check}"
 
 
-def _design_amplicons_for_guides(guide_rows, flanks=(600, 1000, 1500),
+def _design_amplicons_for_guides(guide_rows, flanks=(600, 800, 1000, 1200, 1500),
                                  n_pairs=6):
-    """Design T0 genotyping amplicons for any selected guide; expand the
-    search flank (600 -> 1000 -> 1500 bp) until 6 primer pairs are found."""
+    """Design T0 genotyping amplicons for any selected guide.
+
+    Iteration 3: primers are excluded if their oligo sequence occurs exactly
+    in the partner gene window (+-5 kb around its exons), so the near-identical
+    pair LOC_Os12g02440 / LOC_Os11g02520 can be genotyped locus-specifically.
+    The flank expands (600->800->1000->1200->1500 bp) until 6 specific pairs
+    are found; the internal Sanger primer uses the same specificity filter.
+    """
+    from reference import load_locus_transcripts
     tx_all = load_transcripts()
+    by_locus = load_locus_transcripts(tx_all)
     chroms = sorted({t.chrom for t in tx_all.values()})
     genome = load_genome(chroms)
+    partner_windows = {}
+    for pair in PAIRS:
+        for i, gene in enumerate(pair["genes"]):
+            other = pair["genes"][1 - i]
+            isos = by_locus.get(other, [])
+            if not isos:
+                partner_windows[gene] = []
+                continue
+            lo = min(e[0] for t in isos for e in t.exons) - 5000
+            hi = max(e[1] for t in isos for e in t.exons) + 5000
+            chrom = isos[0].chrom
+            partner_windows[gene] = [genome[chrom][max(0, lo - 1):hi]]
     amp_by_guide = {}
+    used_by_gene = {}
     for r in guide_rows:
         chrom = r["chrom"]
         gs, ge = int(r["guide_start"]), int(r["guide_end"])
+        excl = partner_windows.get(r["candidate"], [])
+        avoid = used_by_gene.setdefault(r["candidate"], set())
         best = None
         for flank in flanks:
             start = max(0, gs - 1 - flank)
@@ -144,21 +166,36 @@ def _design_amplicons_for_guides(guide_rows, flanks=(600, 1000, 1500),
                 seq,
                 (max(1, t_lo - flank), max(1, t_lo - 120)),
                 (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
-                n_pairs=n_pairs,
+                n_pairs=n_pairs, exclude_windows=excl,
             )
             if best is None or len(pairs) > len(best[0]):
                 best = (pairs, seq, off, t_lo, t_hi, flank)
             if len(pairs) >= n_pairs:
                 break
         pairs, seq, off, t_lo, t_hi, _flank = best
+        sq = None
         if pairs:
-            sq = design_seq_primer(
-                seq, t_lo, t_hi, r["strand"],
-                min_left=max(p["fwd_pos"] for p in pairs),
-                max_right=min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs),
-            )
-        else:
-            sq = None
+            min_left = max(p["fwd_pos"] for p in pairs)
+            max_right = min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs)
+            for lo, hi in ((100, 300), (60, 500), (30, 700)):
+                sq = design_seq_primer(
+                    seq, t_lo, t_hi, r["strand"],
+                    lo=lo, hi=hi, min_left=min_left, max_right=max_right,
+                    exclude_windows=excl, avoid_seqs=avoid,
+                )
+                if sq:
+                    break
+            if sq is None:
+                sq = design_seq_primer(
+                    seq, t_lo, t_hi, r["strand"],
+                    min_left=min_left, max_right=max_right,
+                    exclude_windows=excl,
+                )
+            if sq is None:
+                sq = design_seq_primer(
+                    seq, t_lo, t_hi, r["strand"],
+                    min_left=min_left, max_right=max_right,
+                )
         rows = []
         for i, p in enumerate(pairs, 1):
             if sq is None:
@@ -186,6 +223,11 @@ def _design_amplicons_for_guides(guide_rows, flanks=(600, 1000, 1500),
                 "seq_primer_tm": sq_i["tm"],
             })
         amp_by_guide[(r["candidate"], r["guide_no"])] = rows
+        for p in pairs:
+            avoid.add(p["fwd_seq"])
+            avoid.add(p["rev_seq"])
+        if sq:
+            avoid.add(sq["seq"])
     return amp_by_guide
 
 
@@ -339,8 +381,10 @@ def main():
             "genes": ";".join(_short(g) for g in genes),
             "note": pair.get("note", "") + (
                 " | Iter2: joint guide re-selection under exact CFD<=0.6 gate; "
-                "domain priority; start-base/Tm-aware cassette order; "
-                "adaptive-flank (600->1000->1500 bp) genotyping amplicons."
+                "domain priority; start-base/Tm-aware cassette order. "
+                "Iter3: adaptive-flank (600->800->1000->1200->1500 bp) "
+                "locus-specific genotyping primers (partner-window excluded) "
+                "and specific internal Sanger primers."
                 if opt_guides.exists() else ""),
             "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),
