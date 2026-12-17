@@ -89,7 +89,11 @@ class Transcript:
         """Map a 1-based CDS offset to (chrom_start, chrom_end)."""
         for s, e, o1, o2 in self.cds_chain():
             if o1 <= off <= o2:
-                return s + (off - o1), s + (off - o1)
+                if self.strand == "+":
+                    pos = s + (off - o1)
+                else:
+                    pos = e - (off - o1)
+                return pos, pos
         raise ValueError(f"CDS offset {off} out of range for {self.isoform}")
 
     def cds_offset_of_genomic(self, pos):

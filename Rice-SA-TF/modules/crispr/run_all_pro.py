@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""End-to-end Pro CRISPR-Cas9 knockout vector design, assembly & verification pipeline.
+"""End-to-end Pro CRISPR-Cas9 V2 knockout vector design, assembly & verification pipeline.
 
-Delivers the complete S4_Pareto_TOPSIS optimal design across ALL 18 high-association
+Delivers the optimal V2 multi-objective Pareto design across ALL 18 high-association
 SA-TF vectors (20 genes, 40 sgRNA cassettes) using Zeng et al. (2018) Method-2
 Overlapping PCR + BsaI Golden Gate assembly into public pYLCRISPR/Cas9Pubi-H
 (KR029109) and pYLCRISPR/Cas9Pubi-B (KR029110):
@@ -16,16 +16,16 @@ Overlapping PCR + BsaI Golden Gate assembly into public pYLCRISPR/Cas9Pubi-H
    - vector_plan.tsv, vector_summary.tsv, primers_order.tsv
    - amplicon_primers.tsv, genotyping_qc.tsv, span_primers.tsv, vector_qc.tsv
 
-2. Complete circular expression vectors & Pro analytics in `results/09_crispr/pro_design/`:
+2. Complete circular expression vectors & Pro V2 analytics in `results/09_crispr/pro_design/`:
    - vectors/{VID}_{name}_PubiH.gb/.fasta & _PubiB.gb/.fasta (36 complete plasmids)
    - vector_assembly_verification.tsv (independent Biopython re-parse audit)
    - colony_pcr_plan.tsv, sequencing_plan.tsv, digest_plan.tsv, overhang_audit.tsv
-   - strategy_benchmark.tsv (S0..S4 x 18 vectors + 100-scenario robustness)
-   - bulge_audit_osbzip60_and_all.tsv (OsbZIP60->LOC_Os06g01320 validation + S0 vs S4)
+   - strategy_benchmark.tsv (S0..S6 x 18 vectors + 200-scenario ±30% robustness)
+   - bulge_audit_osbzip60_and_all.tsv (OsbZIP60->LOC_Os06g01320 V2 R-loop validation + S0 vs winner)
    - primers_order_master.tsv (deduplicated master oligo synthesis sheet)
 
 Usage:
-  python Rice-SA-TF/modules/crispr/run_all_pro.py [--workers 8]
+  python Rice-SA-TF/modules/crispr/run_all_pro.py [--workers 8] [--winner-strategy auto]
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Dict, List, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from Bio import SeqIO
 
@@ -137,8 +137,15 @@ def _build_guide_and_off_rows(
     tx_all: dict,
     by_locus: dict,
     genome: Dict[str, str],
+    suite: str = "",
 ) -> Tuple[dict, List[dict]]:
-    """Construct exact audit-compliant SEL_COLS & top-30 OFF_COLS rows."""
+    """Construct exact audit-compliant SEL_COLS & top-30 OFF_COLS rows.
+
+    Uses `vop.COK_PARTNERS` consistently for `coknock_4cassette` (both COK01 and
+    COK02 mark their intended co-knockout partner hits as `cocut=yes`), while
+    preserving `off_targets_selected.tsv.gz` `host_locus`/`host_region` parity
+    with `audit_results.py`.
+    """
     ps = item["protospacer"]
     pam = item["pam"]
     chrom = item["chrom"]
@@ -174,12 +181,15 @@ def _build_guide_and_off_rows(
     n_hit = sum(1 for t in isos if t.region_of_genomic(cut) == "CDS")
     cov = round(n_hit / len(isos), 2) if isos else 1.0
 
-    # Compute exact cocut strictly from candidate_summary cocut_partners (audit_results parity)
+    # Intended co-cut partner set: candidate_summary + vop.COK_PARTNERS for coknock_4cassette
     partners = {
         p.split(":")[0]
         for p in summary_row.get("cocut_partners", "").split(";")
         if p
     }
+    if suite == "coknock_4cassette" and gene in vop.COK_PARTNERS:
+        partners.add(vop.COK_PARTNERS[gene])
+
     rest = sorted(item["exact_rest"], key=lambda h: (-h["cfd"], h["mm"], h["chrom"], h["start"]))
     cocut_hits = [h for h in rest if h["host"] in partners]
     risk_hits = [h for h in rest if h["host"] not in partners]
@@ -257,61 +267,129 @@ def _build_guide_and_off_rows(
     return sel_row, off_rows
 
 
-def _run_osbzip60_bulge_demo(genome: Dict[str, str], bio_ctx: otp.RiceBioContext) -> List[dict]:
-    """Explicit verification of the project lead's reported Bulge off-target case:
-    OsbZIP60 (LOC_Os07g44950) guide confusing with LOC_Os06g01320 via 1-bp DNA bulge."""
-    # Check OsbZIP60 guides from baseline guides_selected.tsv + guides_all_scored.tsv.gz
-    bidx = otp.BulgeOffTargetIndex(genome, include_nag=True)
+def _bulge_v2_fields(bh: dict, binfo: Optional[dict] = None) -> dict:
+    """Format V2 bulge R-loop thermodynamics, PAM class, tier & bio-context fields."""
+    src = binfo if binfo is not None else bh
+    sc = float(src.get("bulge_score", src.get("score", 0.0)))
+    th = float(src.get("thermo_prob", 0.0))
+    cb = float(src.get("cfd_bulge", 0.0))
+    dg = float(src.get("dg_rloop", 0.0))
+    return {
+        "bulge_type": src["bulge_type"],
+        "bulge_size": int(src.get("bulge_size", 2 if str(src["bulge_type"]).endswith("2bp") else 1)),
+        "bulge_pos": int(src["bulge_pos"]),
+        "mismatches": int(src["mismatches"]),
+        "pam": src["pam"],
+        "pam_class": src.get("pam_class", "NGG"),
+        "pam_pos": int(src.get("pam_pos", 0)),
+        "cut_site": int(src.get("cut_site", src["start"])),
+        "run_len": int(src.get("run_len", 1)),
+        "dg_rloop": f"{dg:.3f}",
+        "thermo_prob": f"{th:.4f}",
+        "cfd_bulge": f"{cb:.4f}",
+        "bulge_score": f"{sc:.4f}",
+        "off_chrom": src["chrom"],
+        "off_start": int(src["start"]),
+        "off_strand": src["strand"],
+        "off_seq": src["off_seq"],
+        "host_locus": src.get("host", ""),
+        "host_region": src.get("region", "intergenic"),
+        "bio_host": src.get("bio_host", src.get("host", "")),
+        "bio_region": src.get("bio_region", src.get("region", "intergenic")),
+        "bio_weight": f"{float(src.get('bio_weight', 0.10)):.4f}",
+        "tier": otp._bulge_tier(src),
+    }
+
+
+def _run_osbzip60_bulge_demo(
+    genome: Dict[str, str],
+    bio_ctx: otp.RiceBioContext,
+    bidx: Optional[otp.BulgeOffTargetIndex] = None,
+) -> List[dict]:
+    """Explicit V2 verification of the project lead's reported Bulge off-target case:
+    OsbZIP60 (LOC_Os07g44950) guide colliding with LOC_Os06g01320 via 1-bp DNA bulge.
+    Reuses `bidx` from Stage 1 when available without rebuilding the 128M-site CSR index."""
+    bidx = vop.get_or_build_bulge_index(genome, bidx)
     rows = []
-    # Scan all selected baseline guides for OsbZIP60 (LOC_Os07g44950) plus the known colliding guide
-    known_guides = []
-    with open(OUT_DIR / "guides_selected.tsv", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh, delimiter="\t"):
-            if r["candidate"] == "LOC_Os07g44950":
-                known_guides.append(("OsbZIP60_baseline_selected", r["protospacer"], r["chrom"], int(r["guide_start"])))
-    # Also scan all clean CDS guides of LOC_Os07g44950 to locate the exact LOC_Os06g01320 bulge guide!
     with gzip.open(OUT_DIR / "guides_all_scored.tsv.gz", "rt", encoding="utf-8") as fh:
         for r in csv.DictReader(fh, delimiter="\t"):
             if r["locus"] == "LOC_Os07g44950" and r["region_sel"] == "CDS":
                 ps = r["protospacer"]
-                hits = bidx.scan_bulges(ps, max_mm=1, exclude=(r["chrom"], int(r["guide_start"])))
+                hits = bidx.scan_bulges(
+                    ps, max_mm=2, exclude=(r["chrom"], int(r["guide_start"])),
+                    include_2bp=True, include_nga=True,
+                )
                 for h in hits:
-                    host = bio_ctx.gene_ix.host(h["chrom"], h["start"])
-                    if host == "LOC_Os06g01320":
-                        reg = host_region(bio_ctx.by_locus, host, h["start"]) if host else "intergenic"
+                    cut_s = int(h["cut_site"])
+                    host = bio_ctx.gene_ix.host(h["chrom"], cut_s)
+                    reg = host_region(bio_ctx.by_locus, host, cut_s) if host else "intergenic"
+                    bw, breg, bhost = bio_ctx.site_weight(
+                        h["chrom"], h["start"], host, reg, "bZIP",
+                        strand=h["strand"], cut_site=cut_s,
+                    )
+                    if host == "LOC_Os06g01320" or bhost == "LOC_Os06g01320":
+                        binfo = {
+                            **h,
+                            "host": host, "region": reg,
+                            "bio_host": bhost, "bio_region": breg, "bio_weight": bw,
+                        }
                         rows.append({
                             "category": "OsbZIP60_lead_case",
                             "vector_id": "DEMO_OsbZIP60",
                             "strategy": "Literature_Validation",
                             "candidate": "LOC_Os07g44950",
                             "protospacer": ps,
-                            "bulge_type": h["bulge_type"],
-                            "bulge_pos": h["bulge_pos"],
-                            "mismatches": h["mismatches"],
-                            "pam": h["pam"],
-                            "bulge_score": f"{h['score']:.4f}",
-                            "off_chrom": h["chrom"],
-                            "off_start": h["start"],
-                            "off_strand": h["strand"],
-                            "off_seq": h["off_seq"],
-                            "host_locus": host,
-                            "host_region": reg,
-                            "note": "Reproduces project lead's reported OsbZIP60 -> LOC_Os06g01320 1-bp bulge off-target",
+                            **_bulge_v2_fields(h, binfo),
+                            "note": (
+                                "Reproduces project lead's reported OsbZIP60 -> LOC_Os06g01320 "
+                                f"bulge off-target (thermo_prob={h['thermo_prob']:.4f}, dG={h['dg_rloop']:.2f})"
+                            ),
                         })
-    rows.sort(key=lambda x: -float(x["bulge_score"]))
+    rows.sort(key=lambda x: (-float(x["bulge_score"]), -float(x["thermo_prob"])))
     return rows
+
+
+def _select_best_pareto_strategy(agg: Dict[str, dict]) -> str:
+    """Compare S4_Pareto_TOPSIS, S5_Minimax_Chebyshev, and S6_Nash_Bargaining
+    across all 18 vectors and pick the dominating balanced Pareto strategy."""
+    candidates = [
+        s for s in ("S4_Pareto_TOPSIS", "S5_Minimax_Chebyshev", "S6_Nash_Bargaining")
+        if s in agg
+    ]
+
+    def _rank_key(s: str):
+        st = agg[s]
+        # Primary: 0 unintended 1-bp<=1mm CDS bulges, highest balanced weighted mean
+        # & worst-case core axis floor, highest 200-scenario top3 robustness
+        return (
+            -int(st["bulge_1bp1mm_cds_total"]),
+            round(st["weighted_mean"] + 0.15 * st["min_core_axis"], 4),
+            st["mean_min_core"],
+            st["robust_top3_mean"] or 0.0,
+            1 if s == "S4_Pareto_TOPSIS" else 0,
+        )
+
+    return max(candidates, key=_rank_key)
 
 
 def main():
     t_start = time.time()
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument(
+        "--winner-strategy",
+        default="auto",
+        choices=("auto", "S4_Pareto_TOPSIS", "S5_Minimax_Chebyshev", "S6_Nash_Bargaining"),
+        help="Winning balanced Pareto strategy (default: auto selects best among S4/S5/S6)",
+    )
     args = ap.parse_args()
 
-    print("[run_all_pro] Stage 1/5: Multi-strategy Pareto-TOPSIS optimization across 18 vectors ...",
-          flush=True)
+    print(
+        "[run_all_pro] Stage 1/5: V2 7-strategy Pareto optimization across 18 vectors ...",
+        flush=True,
+    )
     specs = vop.all_vector_specs()
-    shortlist, gene_doms, all_sum, base_sel, bio_ctx, by_locus, genome = (
+    shortlist, gene_doms, all_sum, base_sel, bio_ctx, by_locus, genome, bidx = (
         vop.prepare_enriched_candidates(specs, n_workers=args.workers)
     )
     tx_all = load_transcripts()
@@ -330,21 +408,62 @@ def main():
     top20_counts = _load_top20_counts()
     other_members = _load_other_members()
 
-    opt_results = []
-    bench_rows = []
-    bulge_audit_rows = []
+    opt_results: List[Tuple[dict, dict]] = []
     for sp in specs:
         res = vop.optimize_one_vector(sp, shortlist, gene_doms, base_sel, bio_ctx, by_locus)
         opt_results.append((sp, res))
-        rob = res["robustness"]
-        for sname, srec in res["strategies"].items():
+
+    # Compare all 7 strategies across all 18 vectors and lock winner_strategy
+    agg = vop.summarize_strategy_comparison([res for _, res in opt_results])
+    if args.winner_strategy == "auto":
+        chosen_strategy = _select_best_pareto_strategy(agg)
+    else:
+        chosen_strategy = args.winner_strategy
+
+    for _sp, res in opt_results:
+        res["winner_strategy"] = chosen_strategy
+        res["winner"] = res["strategies"][chosen_strategy]
+        res["robustness"] = res["robustness_by_strategy"][chosen_strategy]
+
+    print("\n[run_all_pro] === 7-STRATEGY 18-VECTOR AGGREGATE BENCHMARK ===")
+    for sname in vop.STRATEGY_NAMES:
+        st = agg.get(sname)
+        if not st:
+            continue
+        mark = " <-- WINNER" if sname == chosen_strategy else ""
+        rob_s = f"{st['robust_top1_mean']:.3f}/{st['robust_top3_mean']:.3f}" if st["robust_top1_mean"] is not None else "   - / -   "
+        print(
+            f"  {sname:22s} A={st['activity_mean']:.4f} K={st['ko_mean']:.4f} "
+            f"S={st['safety_mean']:.4f} B={st['build_mean']:.4f} "
+            f"W={st['weighted_mean']:.4f} minCore={st['min_core_axis']:.4f} "
+            f"uBio={st['unified_union_bio_mean']:5.2f} b1={st['bulge_1bp1mm_cds_total']} "
+            f"bAll={st['bulge_all_cds_total']} rap={st['rapdb_concordant_total']} "
+            f"expr={st['expr_iso_union_mean']:.4f} rob={rob_s}{mark}",
+            flush=True,
+        )
+
+    # Build strategy_benchmark.tsv & bulge_audit rows
+    bench_rows = []
+    bulge_audit_rows = []
+    audit_strategies = ["S0_Baseline_Main", "S4_Pareto_TOPSIS"]
+    if chosen_strategy not in audit_strategies:
+        audit_strategies.append(chosen_strategy)
+
+    for sp, res in opt_results:
+        robs = res["robustness_by_strategy"]
+        for sname in vop.STRATEGY_NAMES:
+            srec = res["strategies"].get(sname)
             if srec is None:
                 continue
+            r_st = robs.get(sname)
             bench_rows.append({
                 "vector_id": sp["vector_id"],
                 "suite": sp["suite"],
                 "genes": ";".join(sp["genes"]),
+                "ordered_genes": ";".join(srec["ordered_genes"]),
                 "strategy": sname,
+                "is_winner": "yes" if sname == chosen_strategy else "no",
+                "winner_strategy": chosen_strategy,
                 "n_evaluated": res["n_evaluated"],
                 "pareto_size": res["pareto_size"],
                 "activity": srec["activity"],
@@ -355,90 +474,112 @@ def main():
                 "rs2_min": srec["rs2_min"],
                 "fold_mean": srec["fold_mean"],
                 "fold_min": srec["fold_min"],
+                "scaf_min": srec["scaf_min"],
+                "rloop_mean": srec["rloop_mean"],
+                "rs3_tracr_mean": srec["rs3_tracr_mean"],
+                "nuc_access_mean": srec["nuc_access_mean"],
                 "pnull_min": srec["pnull_min"],
                 "frameshift_mean": srec["frameshift_mean"],
                 "nmd_mean": srec["nmd_mean"],
                 "dom_loss_mean": srec["dom_loss_mean"],
                 "in_any_dom_count": srec["in_any_dom_count"],
+                "rapdb_concordant_count": srec["rapdb_concordant_count"],
+                "iso_union_cov": srec["iso_union_cov"],
+                "expr_iso_union_cov": srec["expr_iso_union_cov"],
                 "span_genomic": srec["span_genomic"],
                 "span_oof": srec["span_oof"],
                 "joint_ko_min": srec["joint_ko_min"],
                 "n_graf_bad": srec["n_graf_bad"],
                 "max_total_cfd": srec["max_total_cfd"],
+                "max_nocut_cfd": srec["max_nocut_cfd"],
                 "union_max": srec["union_max"],
                 "union_sum": srec["union_sum"],
                 "union_bio": srec["union_bio"],
+                "unified_union_bio": srec["unified_union_bio"],
                 "sa_gene_cfd": srec["sa_gene_cfd"],
                 "mit_min": srec["mit_min"],
+                "mit_nocut_min": srec["mit_nocut_min"],
                 "bulge_n_sites": srec["bulge_n_sites"],
                 "bulge_n_cds": srec["bulge_n_cds"],
+                "bulge_1bp_1mm_cds": srec["bulge_1bp_1mm_cds"],
+                "bulge_1bp_2mm_cds": srec["bulge_1bp_2mm_cds"],
+                "bulge_2bp_cds": srec["bulge_2bp_cds"],
+                "bulge_nga_cds": srec["bulge_nga_cds"],
                 "bulge_max_score": srec["bulge_max_score"],
+                "bulge_cds_max": srec["bulge_cds_max"],
+                "bulge_max_thermo": srec["bulge_max_thermo"],
                 "bulge_union_bio": srec["bulge_union_bio"],
                 "start_ok": srec["start_ok"],
                 "tm_spread": srec["tm_spread"],
                 "diag_hits": srec["diag_hits"],
-                "robust_top1_rate": rob["top1_rate"] if sname == "S4_Pareto_TOPSIS" else "",
-                "robust_top3_rate": rob["top3_rate"] if sname == "S4_Pareto_TOPSIS" else "",
-                "robust_worst_rank": rob["worst_rank"] if sname == "S4_Pareto_TOPSIS" else "",
+                "robust_top1_rate": r_st["top1_rate"] if r_st else "",
+                "robust_top3_rate": r_st["top3_rate"] if r_st else "",
+                "robust_worst_rank": r_st["worst_rank"] if r_st else "",
                 "guides": ";".join(g["protospacer"] for g in srec["ordered_guides"]),
             })
-        # Record S0 vs S4 bulge hits for bulge_audit_osbzip60_and_all.tsv
-        for sname in ("S0_Baseline_Main", "S4_Pareto_TOPSIS"):
+
+        # Record S0 vs winner (and S4) bulge hits for bulge_audit_osbzip60_and_all.tsv
+        vec_genes = set(sp["genes"])
+        for sname in audit_strategies:
             srec = res["strategies"].get(sname)
             if not srec:
                 continue
             for g in srec["ordered_guides"]:
+                bsites = g.get("bulge_risk_sites", {})
                 for h in g.get("bulge_hits", []):
-                    if h["region"] == "CDS" or h["score"] >= 0.25:
+                    bk = (h["chrom"], int(h["pam_pos"]), h["strand"])
+                    binfo = bsites.get(bk, h)
+                    breg = binfo.get("bio_region", h["region"])
+                    bhost = binfo.get("bio_host", h["host"])
+                    is_cds = (breg == "CDS") or (h["region"] == "CDS")
+                    sc_b = float(binfo.get("bulge_score", binfo.get("score", 0.0)))
+                    if is_cds or sc_b >= 0.25:
+                        tier = otp._bulge_tier(binfo)
+                        is_partner = (
+                            (h["host"] in vec_genes and h["host"] != g["locus"])
+                            or (bhost in vec_genes and bhost != g["locus"])
+                        )
+                        if is_cds and is_partner:
+                            note = "intended co-knockout partner CDS"
+                        elif is_cds and tier == "1bp_1mm":
+                            note = "CDS 1bp<=1mm bulge!"
+                        elif is_cds:
+                            note = f"CDS {tier} bulge (score={sc_b:.4f})"
+                        else:
+                            note = f"non-CDS ({breg})"
                         bulge_audit_rows.append({
                             "category": "Project_Vector_Audit",
                             "vector_id": sp["vector_id"],
                             "strategy": sname,
                             "candidate": g["locus"],
                             "protospacer": g["protospacer"],
-                            "bulge_type": h["bulge_type"],
-                            "bulge_pos": h["bulge_pos"],
-                            "mismatches": h["mismatches"],
-                            "pam": h["pam"],
-                            "bulge_score": f"{h['score']:.4f}",
-                            "off_chrom": h["chrom"],
-                            "off_start": h["start"],
-                            "off_strand": h["strand"],
-                            "off_seq": h["off_seq"],
-                            "host_locus": h["host"],
-                            "host_region": h["region"],
-                            "note": (
-                                "intended co-knockout partner CDS"
-                                if (h["region"] == "CDS" and h["host"] in set(sp["genes"]) and h["host"] != g["locus"])
-                                else ("CDS bulge!" if h["region"] == "CDS" else f"non-CDS ({h['region']})")
-                            ),
+                            **_bulge_v2_fields(h, binfo),
+                            "note": note,
                         })
 
     vop._save_fold_cache()
-    print(f"[run_all_pro] Stage 1 done ({len(opt_results)} vectors optimized).", flush=True)
+    print(
+        f"[run_all_pro] Stage 1 done ({len(opt_results)} vectors optimized; winner={chosen_strategy}).",
+        flush=True,
+    )
 
     # ------------------------------------------------------------------ Stage 2: Genotyping Pro
-    print("[run_all_pro] Stage 2/5: Designing paralog-specific, genome-unique T0 genotyping & spanning primers ...",
-          flush=True)
-    # Build paralog windows for every target gene (co-knockout partner + all close/near_identical paralogs)
-    partner_of = {}
-    for sp in specs:
-        if len(sp["genes"]) == 2:
-            a, b = sp["genes"]
-            partner_of[a], partner_of[b] = b, a
+    print(
+        "[run_all_pro] Stage 2/5: Designing paralog-specific, genome-unique T0 genotyping & spanning primers ...",
+        flush=True,
+    )
+    partner_of = dict(vop.COK_PARTNERS)
 
     paralog_windows_by_gene = {}
-    guide_sel_meta: Dict[Tuple[str, str], dict] = {}   # (suite, gene, guide_no) prep
     ctx_by_guide: Dict[Tuple[str, int], dict] = {}
     all_oligos_to_check: Set[str] = set()
 
-    # First collect all guide metadata and primer candidate pools
+    # Collect guide metadata & genotyping candidate pools in exact cassette order
     suite_selected_guides: Dict[str, List[Tuple[dict, dict, dict, int, int]]] = defaultdict(list)
     for sp, res in opt_results:
         suite = sp["suite"]
         w = res["winner"]
         ordered = w["ordered_guides"]
-        # Assign gene_guide_no = 1, 2 in cassette order within each gene
         gene_counter = Counter()
         for c_no, item in enumerate(ordered, 1):
             gene = item["locus"]
@@ -468,7 +609,7 @@ def main():
                 for c in ctx.get("sq_cands_amp", {"F": [], "R": []})[d]:
                     all_oligos_to_check.add(c["seq"])
 
-    # Also pre-collect ALL 20 gene spanning-deletion & COK02 16-kb tandem junction candidate pools
+    # Pre-collect ALL 20 gene spanning-deletion & COK02 16-kb tandem junction candidate pools (21 total!)
     span_ctx_by_key: Dict[Tuple[str, str], dict] = {}
     for sp, res in opt_results:
         vid = sp["vector_id"]
@@ -480,6 +621,12 @@ def main():
                 gene, g_items[0]["chrom"], cuts[0], cuts[1],
                 genome, paralog_windows_by_gene[gene], max_wt_bp=3000, tandem_mode=False,
             )
+            if sctx is None:
+                # Fallback to deletion-junction PCR if inter-cut span exceeds 2700 bp
+                sctx = gp.collect_spanning_candidates(
+                    gene, g_items[0]["chrom"], cuts[0], cuts[1],
+                    genome, paralog_windows_by_gene[gene], max_wt_bp=3000, tandem_mode=True,
+                )
             if sctx:
                 span_ctx_by_key[(vid, gene)] = sctx
                 for c in sctx["f_cands"] + sctx["r_cands"]:
@@ -504,13 +651,15 @@ def main():
                 for c in sctx_td["f_cands"] + sctx_td["r_cands"]:
                     all_oligos_to_check.add(c["seq"])
 
-    print(f"[run_all_pro] batch genome exact uniqueness scan for {len(all_oligos_to_check)} candidate oligos ...",
-          flush=True)
+    print(
+        f"[run_all_pro] batch genome exact uniqueness scan for {len(all_oligos_to_check)} candidate oligos ...",
+        flush=True,
+    )
     t_g = time.time()
     unique_counts = gp.batch_genome_exact_counts(all_oligos_to_check, n_workers=args.workers, genome=genome)
     print(f"[run_all_pro] genome uniqueness scan done in {time.time() - t_g:.1f}s", flush=True)
 
-    # Jointly pick 6 distinct pairs + shared SQ per guide (avoiding oligo reuse across guides!)
+    # Jointly pick 6 distinct pairs + shared SQ per guide (zero duplicate ordered oligos!)
     used_order_seqs: Set[str] = set()
     amp_design_by_guide: Dict[Tuple[str, int], dict] = {}
     for suite in ("coknock_4cassette", "high_assoc_2cassette", "other_family_high_assoc"):
@@ -525,7 +674,6 @@ def main():
                     f"{gene} g{gno}: only {len(des['pairs'])} genotyping pairs found "
                     f"(specF={des['n_specific_F']}, specR={des['n_specific_R']})"
                 )
-            # Reserve pair-1 F, pair-1 R, and SQ so zero duplicate ordered oligos occur
             p0 = des["pairs"][0]
             used_order_seqs.add(p0["fwd_seq"])
             used_order_seqs.add(p0["rev_seq"])
@@ -534,11 +682,23 @@ def main():
             amp_design_by_guide[(gene, gno)] = des
 
     # ------------------------------------------------------------------ Stage 3: Emit Suite Deliverables
-    print("[run_all_pro] Stage 3/5: Writing standardized suite tables (coknock, high_assoc, other_family) ...",
-          flush=True)
+    print(
+        "[run_all_pro] Stage 3/5: Writing standardized suite tables (coknock, high_assoc, other_family) ...",
+        flush=True,
+    )
     master_order_rows: List[dict] = []
     master_seen_seqs: Set[str] = set()
     all_vector_specs_for_assembly: List[dict] = []
+    total_span_pairs = 0
+
+    bulge_suite_cols = [
+        "vector_id", "candidate", "guide_no", "protospacer",
+        "bulge_type", "bulge_size", "bulge_pos", "mismatches",
+        "pam", "pam_class", "pam_pos", "cut_site", "run_len",
+        "dg_rloop", "thermo_prob", "cfd_bulge", "bulge_score",
+        "off_chrom", "off_start", "off_strand", "off_seq",
+        "host_locus", "host_region", "bio_host", "bio_region", "bio_weight", "tier",
+    ]
 
     for suite in ("coknock_4cassette", "high_assoc_2cassette", "other_family_high_assoc"):
         out_dir = OUT_DIR / suite
@@ -562,10 +722,11 @@ def main():
             vid = sp["vector_id"]
             genes = sp["genes"]
             w = res["winner"]
+            wname = res["winner_strategy"]
             ordered = w["ordered_guides"]
             rob = res["robustness"]
 
-            # Build guides_selected & off_targets_selected rows per cassette
+            # Build guides_selected & off_targets_selected rows in exact cassette 1..N order
             cassettes_sel = []
             cocut_by_guide = defaultdict(list)
             gene_counter = Counter()
@@ -576,7 +737,7 @@ def main():
                 sr = all_sum[gene]
                 srow, orows = _build_guide_and_off_rows(
                     gene, gno, item, sr, hom_table.get(gene, {}),
-                    cand_set, tx_all, by_locus, genome,
+                    cand_set, tx_all, by_locus, genome, suite=suite,
                 )
                 sel_rows.append(srow)
                 off_rows_all.extend(orows)
@@ -584,16 +745,14 @@ def main():
                 for r_off in orows:
                     if r_off["cocut"] == "yes":
                         cocut_by_guide[(gene, srow["protospacer"])].append(r_off)
+                bsites = item.get("bulge_risk_sites", {})
                 for bh in item.get("bulge_hits", []):
+                    bk = (bh["chrom"], int(bh["pam_pos"]), bh["strand"])
+                    binfo = bsites.get(bk, bh)
                     bulge_suite_rows.append({
                         "vector_id": vid, "candidate": gene, "guide_no": gno,
                         "protospacer": item["protospacer"],
-                        "bulge_type": bh["bulge_type"], "bulge_pos": bh["bulge_pos"],
-                        "mismatches": bh["mismatches"], "pam": bh["pam"],
-                        "bulge_score": f"{bh['score']:.4f}",
-                        "off_chrom": bh["chrom"], "off_start": bh["start"],
-                        "off_strand": bh["strand"], "off_seq": bh["off_seq"],
-                        "host_locus": bh["host"], "host_region": bh["region"],
+                        **_bulge_v2_fields(bh, binfo),
                     })
 
             # Cassette plan & Method-2 overlapping PCR primers
@@ -643,7 +802,6 @@ def main():
                     "primer_fwd_name": rec["primer_fwd_name"],
                     "primer_rev_name": rec["primer_rev_name"],
                 })
-                # Cassette Method-2 primers into order sheet
                 for nm, sq_p, nt in (
                     (rec["primer_fwd_name"], rec["primer_fwd"], "1st PCR fwd"),
                     (rec["primer_rev_name"], rec["primer_rev"], "1st PCR rev"),
@@ -654,27 +812,43 @@ def main():
                         master_seen_seqs.add(sq_p)
                         master_order_rows.append(orow)
 
-                # Vector QC row per cassette
+                # Vector QC row per cassette (legacy + rich V2 columns)
                 fp_p = vop._cached_fold(srow["protospacer"], rec["promoter"])
                 ko = item["ko"]
+                mot = item["motifs"]
                 vqc_rows.append({
-                    "vector_id": vid, "suite": suite, "cassette_no": i,
+                    "vector_id": vid, "suite": suite, "winner_strategy": wname,
+                    "cassette_no": i,
                     "candidate": srow["candidate"], "gene_guide_no": srow["guide_no"],
                     "promoter": rec["promoter"], "protospacer": srow["protospacer"],
                     "pam": srow["pam"], "start_base_rule": rec["start_base_rule"],
                     "rs2": srow["rs2"], "fold_score": fp_p["folding_score"],
                     "fold_mfe_kcal": fp_p["full_dg"],
                     "scaffold_preserved": fp_p["scaffold_preserved_frac"],
-                    "graf_gcc": item["motifs"]["graf_gcc"],
-                    "graf_tt": item["motifs"]["graf_tt"],
+                    "terminator_stem_intact": fp_p.get("terminator_stem_intact", True),
+                    "rloop_score": mot["rloop_score"],
+                    "dg_rloop_net": mot["dg_rloop_net"],
+                    "rs3_tracr_score": mot["rs3_tracr_score"],
+                    "nuc_access_score": mot["nuc_access_score"],
+                    "graf_gcc": mot["graf_gcc"],
+                    "graf_tt": mot["graf_tt"],
                     "has_bsai": item["restr"]["has_bsai"],
                     "direct_in_any_dom": item["is_in_any_dom"],
                     "in_domain_baseline": srow["in_domain"],
+                    "rapdb_id": item.get("rapdb_id", ""),
+                    "rapdb_cds_concordant": item.get("rapdb_cds_concordant", True),
+                    "ensembl_constitutive_cds": item.get("ensembl_constitutive_cds", True),
+                    "expr_weighted_iso_cov": item.get("expr_weighted_iso_cov", 1.0),
+                    "expr_iso_union_cov": w["expr_iso_union_cov"],
                     "p_null_shi": ko["p_null_shi"],
                     "frameshift_prob": ko["frameshift_prob"],
+                    "homopolymer_d1": ko.get("homopolymer_d1", False),
                     "nmd_eff": ko["nmd_eff"],
                     "dom_loss_frac": ko["dom_loss_frac"],
+                    "core_motif_disrupted": ko.get("core_motif_disrupted", ""),
                     "alt_atg_risk": ko["alt_atg_risk"],
+                    "post_domain_cut": ko.get("post_domain_cut", False),
+                    "stop_readthrough": ko.get("stop_readthrough", False),
                     "splice_dist_bp": ko["splice_dist"],
                     "inframe_mh_trap": ko["inframe_mh_trap"],
                     "ko_efficacy_guide": ko["ko_efficacy"],
@@ -682,13 +856,20 @@ def main():
                     "off_max_cfd_nocut": srow["off_max_cfd_nocut"],
                     "mit_specificity": srow["mit_specificity"],
                     "bulge_n_cds_vec": w["bulge_n_cds"],
+                    "bulge_1bp_1mm_cds_vec": w["bulge_1bp_1mm_cds"],
+                    "bulge_1bp_2mm_cds_vec": w["bulge_1bp_2mm_cds"],
+                    "bulge_2bp_cds_vec": w["bulge_2bp_cds"],
+                    "bulge_nga_cds_vec": w["bulge_nga_cds"],
                     "bulge_max_vec": w["bulge_max_score"],
+                    "bulge_cds_max_vec": w["bulge_cds_max"],
+                    "bulge_max_thermo_vec": w["bulge_max_thermo"],
                     "sa_gene_cfd_vec": w["sa_gene_cfd"],
                     "vec_activity": w["activity"],
                     "vec_ko_efficacy": w["ko_efficacy"],
                     "vec_bio_safety": w["bio_safety"],
                     "vec_build_quality": w["build_quality"],
                     "vec_union_bio": w["union_bio"],
+                    "vec_unified_union_bio": w["unified_union_bio"],
                     "vec_span_bp": w["span_genomic"],
                     "vec_span_oof": w["span_oof"],
                     "vec_robust_top1": rob["top1_rate"],
@@ -700,7 +881,7 @@ def main():
                 "cassettes": asm_cassette_specs,
             })
 
-            # Genotyping amplicons + SQ + order rows + spanning deletion primers
+            # Genotyping amplicons + SQ + order rows
             for srow, item in cassettes_sel:
                 gene = srow["candidate"]
                 gno = int(srow["guide_no"])
@@ -752,6 +933,8 @@ def main():
                         "rev_hp_stem": p["rev_hairpin"], "rev_hp_dg": p["rev_hairpin_dg"],
                         "pair_3p_dimer_run": p["pair_dimer_run"],
                         "pair_3p_dimer_dg": p["pair_dimer_dg"],
+                        "fwd_self_dimer_dg": p.get("fwd_self_dimer_dg", 0.0),
+                        "rev_self_dimer_dg": p.get("rev_self_dimer_dg", 0.0),
                         "fwd_clamp_gc5": p["fwd_clamp_gc5"],
                         "rev_clamp_gc5": p["rev_clamp_gc5"],
                         "cut_margin_fwd": p["cut_margin_fwd"],
@@ -761,8 +944,9 @@ def main():
                         "sq_paralog_pmm": sq["partner_pmm"] if sq else p["fwd_partner_pmm"],
                         "sq_genome_copies": unique_counts.get(sq_seq, -1),
                         "sq_dist_to_target": sq["dist_to_target"] if sq else p["cut_margin_fwd"],
+                        "sq_pair1_dimer_dg": sq.get("pair1_dimer_dg", 0.0) if sq else 0.0,
                     })
-                # Pair-1 genotyping + SQ into primers_order.tsv
+
                 p1 = des["pairs"][0]
                 f1_pos, r1_pos = off + p1["fwd_pos"], off + p1["rev_pos"]
                 o_f = _order(
@@ -806,7 +990,7 @@ def main():
                                 _order("spanning_del", vid, gene, all_sum[gene]["symbol"], nm, sq_p, nt)
                             )
 
-            # Special COK02 Chr9 16-kb tandem-deletion junction PCR assay!
+            # Special COK02 Chr9 16-kb tandem-deletion junction PCR assay
             if vid == "COK02":
                 td_res = gp.select_spanning_from_candidates(span_ctx_by_key.get((vid, "TANDEM_16KB")), unique_counts)
                 if td_res:
@@ -820,10 +1004,14 @@ def main():
                         if sq_p not in master_seen_seqs:
                             master_seen_seqs.add(sq_p)
                             master_order_rows.append(
-                                _order("tandem_del_junction", vid, "LOC_Os09g25060+LOC_Os09g25070", "OsWRKY76+OsWRKY62", nm, sq_p, nt)
+                                _order(
+                                    "tandem_del_junction", vid,
+                                    "LOC_Os09g25060+LOC_Os09g25070", "OsWRKY76+OsWRKY62",
+                                    nm, sq_p, nt,
+                                )
                             )
 
-            # Vector summary row
+            # Vector summary row (cassette_order reflects exact cassette 1..N order!)
             cocut_detail = []
             for srow, _ in cassettes_sel:
                 for c in cocut_by_guide.get((srow["candidate"], srow["protospacer"]), []):
@@ -833,15 +1021,15 @@ def main():
                     )
             if suite == "coknock_4cassette":
                 vnote = (
-                    f"{sp['note']}; S4_Pareto_TOPSIS Pro (A={w['activity']},K={w['ko_efficacy']},"
-                    f"S={w['bio_safety']},blg_cds={w['bulge_n_cds']},rob={rob['top1_rate']})"
+                    f"{sp['note']}; {wname} V2 (A={w['activity']},K={w['ko_efficacy']},"
+                    f"S={w['bio_safety']},b1_cds={w['bulge_1bp_1mm_cds']},rob={rob['top1_rate']})"
                 )
             elif suite == "high_assoc_2cassette":
                 risk_lbl = all_sum[genes[0]].get("paralog_offtarget_risk", "")
                 vnote = (
                     f"single-gene 2-cassette vector; paralog_offtarget_risk={risk_lbl}; "
-                    f"S4_Pareto_TOPSIS Pro (A={w['activity']},K={w['ko_efficacy']},"
-                    f"S={w['bio_safety']},blg_cds={w['bulge_n_cds']})"
+                    f"{wname} V2 (A={w['activity']},K={w['ko_efficacy']},"
+                    f"S={w['bio_safety']},b1_cds={w['bulge_1bp_1mm_cds']})"
                 )
             else:
                 nr = other_members.get(genes[0], {})
@@ -850,7 +1038,7 @@ def main():
                     f"{all_sum[genes[0]].get('paralog_offtarget_risk', '')}; "
                     f"domain={nr.get('domain_acc', '')}({nr.get('domain_source', '')} "
                     f"{nr.get('domain_start', '')}-{nr.get('domain_end', '')},{nr.get('domain_flag', '')}); "
-                    f"S4_Pareto_TOPSIS Pro (blg_cds={w['bulge_n_cds']})"
+                    f"{wname} V2 (b1_cds={w['bulge_1bp_1mm_cds']})"
                 )
             summary_rows.append({
                 "vector_id": vid, "vector_name": vector_name,
@@ -875,7 +1063,7 @@ def main():
         for grp, name, seq in UNIVERSAL_ORDER:
             order_rows.append(_order(grp, "", "", "", name, seq, "published, Zeng 2018 Table 2"))
 
-        # Check zero duplicate non-universal sequences in primers_order.tsv
+        # Enforce zero duplicate non-universal sequences in primers_order.tsv
         non_u = [r for r in order_rows if r["candidate"] != ""]
         seq_cnt = Counter(r["seq"] for r in non_u)
         dups = {s: n for s, n in seq_cnt.items() if n > 1}
@@ -884,13 +1072,7 @@ def main():
 
         _write_tsv(out_dir / "guides_selected.tsv", SEL_COLS, sel_rows)
         _write_gz_tsv(out_dir / "off_targets_selected.tsv.gz", OFF_COLS, off_rows_all)
-        _write_tsv(
-            out_dir / "bulge_offtargets_selected.tsv",
-            ["vector_id", "candidate", "guide_no", "protospacer", "bulge_type", "bulge_pos",
-             "mismatches", "pam", "bulge_score", "off_chrom", "off_start", "off_strand",
-             "off_seq", "host_locus", "host_region"],
-            bulge_suite_rows,
-        )
+        _write_tsv(out_dir / "bulge_offtargets_selected.tsv", bulge_suite_cols, bulge_suite_rows)
         _write_tsv(out_dir / "vector_plan.tsv", PLAN_COLS, plan_rows)
         _write_tsv(out_dir / "vector_summary.tsv", SUMMARY_COLS, summary_rows)
         _write_tsv(out_dir / "amplicon_primers.tsv", AMP_COLS, amp_rows)
@@ -899,17 +1081,27 @@ def main():
             _write_tsv(out_dir / "span_primers.tsv", list(span_rows[0].keys()), span_rows)
         _write_tsv(out_dir / "primers_order.tsv", ORDER_COLS, order_rows)
         _write_tsv(out_dir / "vector_qc.tsv", list(vqc_rows[0].keys()), vqc_rows)
-        print(f"  [{suite}] wrote {len(summary_rows)} vectors, {len(sel_rows)} guides, "
-              f"{len(amp_rows)} amplicon pairs, {len(span_rows)} span pairs, 0 dup oligos",
-              flush=True)
+        total_span_pairs += len(span_rows)
+        print(
+            f"  [{suite}] wrote {len(summary_rows)} vectors, {len(sel_rows)} guides, "
+            f"{len(amp_rows)} amplicon pairs, {len(span_rows)} span pairs, 0 dup oligos",
+            flush=True,
+        )
+
+    if total_span_pairs != 21:
+        print(f"  [WARNING] expected 21/21 spanning PCR pairs across 3 suites, got {total_span_pairs}", flush=True)
+    else:
+        print("  [PASS] 21/21 spanning deletion PCR pairs emitted across all 3 suites!", flush=True)
 
     # Append 17 universal oligos once to master order sheet
     for grp, name, seq in UNIVERSAL_ORDER:
         master_order_rows.append(_order(grp, "", "", "", name, seq, "published, Zeng 2018 Table 2"))
 
     # ------------------------------------------------------------------ Stage 4: Full Vector Assembly (36 plasmids!)
-    print("[run_all_pro] Stage 4/5: Assembling & verifying all 36 circular expression plasmids (Pubi-H + Pubi-B) ...",
-          flush=True)
+    print(
+        "[run_all_pro] Stage 4/5: Assembling & verifying all 36 circular expression plasmids (Pubi-H + Pubi-B) ...",
+        flush=True,
+    )
     PRO_DIR.mkdir(parents=True, exist_ok=True)
     vec_dir = PRO_DIR / "vectors"
     vec_dir.mkdir(parents=True, exist_ok=True)
@@ -929,7 +1121,6 @@ def main():
             SeqIO.write(asm["seq_record"], str(gb_path), "genbank")
             SeqIO.write(asm["seq_record"], str(fa_path), "fasta")
 
-            # Independent Biopython re-parse verification
             bb_gb_path = va.PLASMID_DIR / va.BACKBONE_PLASMIDS[bb_key]["gb"]
             checks = va.verify_assembled_genbank(gb_path, asm, bb_gb_path)
             n_fail = sum(1 for _, ok, _ in checks if not ok)
@@ -972,13 +1163,18 @@ def main():
                     "potapov_audit": "PASS" if oa["pass"] else "FAIL",
                 })
 
-    print(f"[run_all_pro] Stage 4 done: 36 circular plasmids assembled & verified ({len(verify_rows)} checks, 0 FAIL).",
-          flush=True)
+    print(
+        f"[run_all_pro] Stage 4 done: 36 circular plasmids assembled & verified "
+        f"({len(verify_rows)} checks, 0 FAIL).",
+        flush=True,
+    )
 
     # ------------------------------------------------------------------ Stage 5: OsbZIP60 Bulge Validation & Pro Tables
-    print("[run_all_pro] Stage 5/5: Running OsbZIP60->LOC_Os06g01320 bulge validation & writing Pro tables ...",
-          flush=True)
-    bzip60_rows = _run_osbzip60_bulge_demo(genome, bio_ctx)
+    print(
+        "[run_all_pro] Stage 5/5: Running V2 OsbZIP60->LOC_Os06g01320 bulge validation & writing Pro tables ...",
+        flush=True,
+    )
+    bzip60_rows = _run_osbzip60_bulge_demo(genome, bio_ctx, bidx=bidx)
     all_bulge_audit = bzip60_rows + bulge_audit_rows
 
     _write_tsv(PRO_DIR / "strategy_benchmark.tsv", list(bench_rows[0].keys()), bench_rows)
@@ -990,10 +1186,19 @@ def main():
     _write_tsv(PRO_DIR / "vector_assembly_verification.tsv", list(verify_rows[0].keys()), verify_rows)
     _write_tsv(PRO_DIR / "primers_order_master.tsv", ORDER_COLS, master_order_rows)
 
-    print(f"[run_all_pro] ALL DONE in {time.time() - t_start:.1f}s! "
-          f"OsbZIP60->LOC_Os06g01320 hits detected={len(bzip60_rows)}; "
-          f"36 plasmids & all 3 suite deliverables ready -> {OUT_DIR}",
-          flush=True)
+    top_bzip = bzip60_rows[0] if bzip60_rows else None
+    bzip_msg = (
+        f"top={top_bzip['protospacer']} score={top_bzip['bulge_score']} "
+        f"thermo_prob={top_bzip['thermo_prob']} dG={top_bzip['dg_rloop']}"
+        if top_bzip else "none"
+    )
+    print(
+        f"[run_all_pro] ALL DONE in {time.time() - t_start:.1f}s! "
+        f"winner={chosen_strategy}; span_pairs={total_span_pairs}/21; "
+        f"OsbZIP60->LOC_Os06g01320 hits={len(bzip60_rows)} ({bzip_msg}); "
+        f"36 plasmids & all 3 suite deliverables ready -> {OUT_DIR}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

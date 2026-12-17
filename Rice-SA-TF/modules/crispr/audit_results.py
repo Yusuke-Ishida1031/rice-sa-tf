@@ -59,6 +59,32 @@ COK = BASE / "coknock_4cassette"
 HA = BASE / "high_assoc_2cassette"
 AUDIT_DIR = BASE / "audit"
 
+COK_PARTNERS = {
+    "LOC_Os12g02440": "LOC_Os11g02520",
+    "LOC_Os11g02520": "LOC_Os12g02440",
+    "LOC_Os09g25060": "LOC_Os09g25070",
+    "LOC_Os09g25070": "LOC_Os09g25060",
+}
+
+
+def _augment_cok_summary(summ):
+    """Return a copy of `summ` where the 4 COK_PARTNERS genes include their
+    intended co-knockout partner in `cocut_partners` (covers COK01 + COK02)."""
+    out = {}
+    for locus, row in summ.items():
+        if locus in COK_PARTNERS:
+            partner = COK_PARTNERS[locus]
+            existing = [p for p in row.get("cocut_partners", "").split(";") if p]
+            existing_loci = {p.split(":")[0] for p in existing}
+            if partner not in existing_loci:
+                existing.append(f"{partner}:coknock_partner")
+            new_row = dict(row)
+            new_row["cocut_partners"] = ";".join(existing)
+            out[locus] = new_row
+        else:
+            out[locus] = row
+    return out
+
 
 # --------------------------------------------------------------------- io
 def read_tsv(path):
@@ -132,7 +158,8 @@ def check_snapshots(rep):
                      f"{len(rows) - len(fails)}/{len(rows)} match; expected pre-cocut state")
 
 
-def _guide_checks(rep, genome, tx_all, by_locus, guides, summ, cand_set, label):
+def _guide_checks(rep, genome, tx_all, by_locus, guides, summ, cand_set, label,
+                  is_cok=False):
     """guides: list of guide dicts; summ: locus -> candidate_summary row."""
     iso_by_gene = {}
     for locus, srow in summ.items():
@@ -219,7 +246,8 @@ def _guide_checks(rep, genome, tx_all, by_locus, guides, summ, cand_set, label):
             om, on, onocut, nn, nin = (float(r["off_max_cfd"]), float(r["off_max_cfd_nocut"]),
                                        float(r["off_sum_cfd_nocut"]), int(r["off_n_le4mm"]),
                                        int(r["off_n_cocut"]))
-            if (om > 0.6 + 1e-9 or r["cfd_fallback"] != "no" or on > om + 1e-9
+            cfd_gate_val = on if is_cok else om
+            if (cfd_gate_val > 0.6 + 1e-9 or r["cfd_fallback"] != "no" or on > om + 1e-9
                     or int(r["off_n_cocut"]) > nn
                     or int(r["off_cocut_in_cds"]) > int(r["off_n_cocut"])
                     or not (0 < float(r["rs2"]) < 1)
@@ -246,7 +274,9 @@ def _guide_checks(rep, genome, tx_all, by_locus, guides, summ, cand_set, label):
               len(guides), rs2_fail)
     rep.check(label + "-G5", "GUIDE", f"{label} region/domain/place_rank/coverage",
               len(guides), dom_fail)
-    rep.check(label + "-G6", "GUIDE", f"{label} selection gates (CFD<=0.6, fallback=no)",
+    gate_desc = (f"{label} selection gates (CFD_nocut<=0.6, fallback=no)"
+                 if is_cok else f"{label} selection gates (CFD<=0.6, fallback=no)")
+    rep.check(label + "-G6", "GUIDE", gate_desc,
               len(guides), gate_fail)
 
 
@@ -861,6 +891,11 @@ def _check_suite_pro_qc(rep, suite_dir, label):
                 fails.append((gid, "cut margin < 80 bp"))
             if int(r["fwd_paralog_pmm"]) < 1 or int(r["rev_paralog_pmm"]) < 1:
                 fails.append((gid, "paralog 3' mismatch < 1"))
+            if str(r.get("pair_no", "")) == "1" and r.get("pair_3p_dimer_dg", "") != "":
+                d_run = int(r["pair_3p_dimer_run"]) if r.get("pair_3p_dimer_run", "") != "" else 0
+                d_dg = float(r["pair_3p_dimer_dg"])
+                if d_run >= 4 and d_dg <= -4.0:
+                    fails.append((gid, f"severe Pair-1 3' dimer (run={d_run}, dG={d_dg})"))
         rep.check(label + "-AMP3", "AMP", f"{label} genotyping Pro QC (genome-unique, paralog-3', margin>=80)",
                   len(gqc), fails)
 
@@ -918,6 +953,187 @@ def _check_pro_assembled_vectors(rep):
                     for r in sp if r["readable_le800bp"] != "PASS"]
         rep.check("PRO-VEC3", "VEC", "Zeng 2018 Sanger sequencing plan (all cassettes <=800 bp)",
                   len(sp), sp_fails)
+
+
+def _check_pro_span(rep, genome):
+    """PRO-SPAN: verify span_primers.tsv covers all 20 target genes + COK02_Chr9_16kb (21 rows),
+    exact genome slices, wt_product_bp <= 3000 (non-tandem), cut margins >= 80, exact copies == 1."""
+    from genotyping_pro import batch_genome_exact_counts
+
+    expected_genes = set()
+    for sdir in (COK, HA, OTHER):
+        gpath = sdir / "guides_selected.tsv"
+        if gpath.exists():
+            for r in read_tsv(gpath):
+                expected_genes.add(r["candidate"])
+    expected_labels = expected_genes | {"COK02_Chr9_16kb"}
+
+    span_rows = []
+    fails = []
+    for sname, sdir in (
+        ("coknock_4cassette", COK),
+        ("high_assoc_2cassette", HA),
+        ("other_family_high_assoc", OTHER),
+    ):
+        sp = sdir / "span_primers.tsv"
+        if not sp.exists():
+            fails.append((sname, "missing span_primers.tsv"))
+            continue
+        for r in read_tsv(sp):
+            span_rows.append((sname, r))
+
+    seen_labels = set()
+    oligos = set()
+    for sname, r in span_rows:
+        lbl = r.get("label") or r.get("candidate", "")
+        seen_labels.add(lbl)
+        chrom = r["chrom"]
+        seq = genome.get(chrom)
+        if seq is None:
+            fails.append((lbl, f"unknown chrom {chrom}"))
+            continue
+        fs, rs = r["fwd_seq"].upper(), r["rev_seq"].upper()
+        oligos.add(fs)
+        oligos.add(rs)
+        fp, rp = int(r["fwd_pos"]), int(r["rev_pos"])
+        ok_f = seq[fp - 1:fp - 1 + len(fs)] == fs
+        ok_r = revcomp(seq[rp - 1:rp - 1 + len(rs)]) == rs
+        if not ok_f or not ok_r:
+            fails.append((lbl, f"span primer genome slice mismatch ({chrom}:{fp}/{rp})"))
+        wt_bp = rp + len(rs) - fp
+        stored_wt = int(r["wt_product_bp"])
+        if wt_bp != stored_wt:
+            fails.append((lbl, f"wt_product_bp stored={stored_wt} calc={wt_bp}"))
+        is_tandem = (r.get("mode") == "tandem_deletion_junction" or lbl == "COK02_Chr9_16kb")
+        if not is_tandem and stored_wt > 3000:
+            fails.append((lbl, f"non-tandem wt_product_bp {stored_wt} > 3000"))
+        if r.get("cut_margin_fwd", "") != "" and int(r["cut_margin_fwd"]) < 80:
+            fails.append((lbl, f"cut_margin_fwd {r['cut_margin_fwd']} < 80"))
+        if r.get("cut_margin_rev", "") != "" and int(r["cut_margin_rev"]) < 80:
+            fails.append((lbl, f"cut_margin_rev {r['cut_margin_rev']} < 80"))
+
+    missing = sorted(expected_labels - seen_labels)
+    if missing:
+        fails.append(("coverage", f"missing span assays ({len(missing)}): {','.join(missing[:10])}"))
+    if len(span_rows) != 21:
+        fails.append(("row_count", f"total span_primers rows={len(span_rows)} != 21"))
+
+    if oligos:
+        counts = batch_genome_exact_counts(sorted(oligos), genome=genome)
+        for sname, r in span_rows:
+            lbl = r.get("label") or r.get("candidate", "")
+            for col in ("fwd_seq", "rev_seq"):
+                sq = r[col].upper()
+                if counts.get(sq, 0) != 1:
+                    fails.append((f"{lbl}:{col}", f"genome exact copies={counts.get(sq, 0)} != 1"))
+
+    rep.check("PRO-SPAN", "PRO",
+              "spanning deletion primers (20 genes + COK02_Chr9_16kb, exact slice, <=3kb, 1-copy)",
+              max(len(span_rows), 21), fails,
+              note=f"rows={len(span_rows)}/21, unique_oligos={len(oligos)}")
+
+
+def _check_pro_bulge(rep):
+    """PRO-BULGE: verify 0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across 3 Pro suites."""
+    all_rows = []
+    fails = []
+    tier_cds = Counter()
+    for sname, sdir in (
+        ("coknock_4cassette", COK),
+        ("high_assoc_2cassette", HA),
+        ("other_family_high_assoc", OTHER),
+    ):
+        bp = sdir / "bulge_offtargets_selected.tsv"
+        if not bp.exists():
+            fails.append((sname, "missing bulge_offtargets_selected.tsv"))
+            continue
+        for r in read_tsv(bp):
+            all_rows.append((sname, r))
+            cand = r["candidate"]
+            allowed = {cand}
+            if sname == "coknock_4cassette" and cand in COK_PARTNERS:
+                allowed.add(COK_PARTNERS[cand])
+
+            if r.get("bulge_size", "") != "":
+                bsz = int(r["bulge_size"])
+            else:
+                bt = str(r.get("bulge_type", ""))
+                bsz = 2 if bt.endswith("2bp") else 1
+            mm = int(r["mismatches"])
+            pam_cls = r.get("pam_class", "")
+            if not pam_cls:
+                pam = r.get("pam", "")
+                pam_cls = {"GG": "NGG", "AG": "NAG", "GA": "NGA"}.get(pam[1:], pam)
+
+            host = r.get("host_locus", "")
+            bio_host = r.get("bio_host", "")
+            h_reg = r.get("host_region", "")
+            b_reg = r.get("bio_region", "")
+            unintended_cds = (
+                (h_reg == "CDS" and host not in allowed)
+                or (b_reg == "CDS" and (bio_host or host) not in allowed)
+            )
+            if not unintended_cds:
+                continue
+            if pam_cls == "NGA":
+                tier_cds["nga"] += 1
+            elif bsz >= 2:
+                tier_cds["2bp"] += 1
+            elif mm >= 2:
+                tier_cds["1bp_2mm"] += 1
+            elif pam_cls in ("NGG", "NAG") and bsz == 1 and mm <= 1:
+                tier_cds["1bp_1mm"] += 1
+                fails.append((
+                    f"{sname}:{cand}-g{r['guide_no']}",
+                    f"unintended 1bp<=1mm {pam_cls} CDS bulge host={bio_host or host} "
+                    f"{r.get('bulge_type')} mm={mm} score={r.get('bulge_score')}"
+                ))
+
+    note = (f"rows={len(all_rows)}; unintended CDS by tier: "
+            f"1bp<=1mm={tier_cds['1bp_1mm']}, 1bp+2mm={tier_cds['1bp_2mm']}, "
+            f"2bp={tier_cds['2bp']}, NGA={tier_cds['nga']}")
+    rep.check("PRO-BULGE", "PRO",
+              "0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across 3 Pro suites",
+              len(all_rows), fails, note=note)
+
+
+def _check_pro_rapdb(rep):
+    """PRO-RAPDB: verify RAP-DB 2026-02-05 CDS concordance on all 40 delivered Pro guides."""
+    from knockout_bio import RiceIsoformConcordance
+
+    pro_guides = []
+    for sname, sdir in (
+        ("coknock_4cassette", COK),
+        ("high_assoc_2cassette", HA),
+        ("other_family_high_assoc", OTHER),
+    ):
+        gp = sdir / "guides_selected.tsv"
+        if gp.exists():
+            for r in read_tsv(gp):
+                pro_guides.append((sname, r))
+
+    fails = []
+    if len(pro_guides) != 40:
+        fails.append(("guide_count", f"delivered Pro guides={len(pro_guides)} != 40"))
+
+    target_loci = sorted({r["candidate"] for _, r in pro_guides})
+    concord = RiceIsoformConcordance(target_loci=target_loci)
+    n_constitutive = 0
+    for sname, r in pro_guides:
+        ev = concord.evaluate_cut(r["candidate"], r["chrom"], int(r["cut_site"]))
+        if ev["ensembl_constitutive_cds"]:
+            n_constitutive += 1
+        if not ev["rapdb_cds_concordant"]:
+            fails.append((
+                f"{sname}:{r['candidate']}-g{r['guide_no']}",
+                f"RAP-DB 2026-02-05 non-concordant ({ev['rapdb_id']} @ {r['chrom']}:{r['cut_site']})"
+            ))
+
+    rep.check("PRO-RAPDB", "PRO",
+              "RAP-DB 2026-02-05 CDS concordance on all 40 delivered Pro guides",
+              len(pro_guides), fails,
+              note=f"concordant={len(pro_guides) - sum(1 for k, _ in fails if k != 'guide_count')}/{len(pro_guides)}, "
+                   f"ensembl_constitutive={n_constitutive}/{len(pro_guides)}")
 
 
 # -------------------------------------------------------------------- main
@@ -994,16 +1210,17 @@ def main():
     check_cross_reactivity(rep, base_amp, base_hom, "baseline")
     check_base_plan_digest_note(rep, base_plan)
 
+    cok_sum = _augment_cok_summary(base_sum)
     if (COK / "vector_plan.tsv").exists():
         cok_gmap = gno_map
         if (COK / "guides_selected.tsv").exists():
             cok_guides = read_tsv(COK / "guides_selected.tsv")
-            _guide_checks(rep, genome, tx_all, by_locus, cok_guides, base_sum,
-                          set(base_sum), "COK")
+            _guide_checks(rep, genome, tx_all, by_locus, cok_guides, cok_sum,
+                          set(base_sum), "COK", is_cok=True)
             if (COK / "off_targets_selected.tsv.gz").exists():
                 check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, cok_guides,
                                      read_gz_tsv(COK / "off_targets_selected.tsv.gz"),
-                                     base_sum, base_hom, set(base_sum), "COK")
+                                     cok_sum, base_hom, set(base_sum), "COK")
             cok_gmap = {(g["candidate"], g["guide_no"]): g for g in cok_guides}
         cok_amp = check_primers(rep, cok_gmap, COK / "vector_plan.tsv", COK / "primers_order.tsv",
                                 COK / "amplicon_primers.tsv", "coknock", is_cok=True)
@@ -1042,8 +1259,12 @@ def main():
         check_cross_reactivity(rep, other_amp, other_hom, "other_family")
         _check_suite_pro_qc(rep, OTHER, "other_family")
 
-    # ---- PRO ASSEMBLED VECTORS -------------------------------------------
+    # ---- PRO ASSEMBLED VECTORS & PRO V2 AUDITS ---------------------------
     _check_pro_assembled_vectors(rep)
+    if (BASE / "pro_design").exists():
+        _check_pro_span(rep, genome)
+        _check_pro_bulge(rep)
+        _check_pro_rapdb(rep)
 
     # ---- VEC / HOM -------------------------------------------------------
     check_vectors(rep)
@@ -1058,7 +1279,8 @@ def main():
             if (sdir / "guides_selected.tsv").exists():
                 opt_all.extend(read_tsv(sdir / "guides_selected.tsv"))
         if opt_all:
-            check_exact(rep, genome, opt_all, all_sum, gene_ix, by_locus, "PRO-OPT")
+            pro_opt_sum = _augment_cok_summary(all_sum)
+            check_exact(rep, genome, opt_all, pro_opt_sum, gene_ix, by_locus, "PRO-OPT")
 
     # ---- write reports ---------------------------------------------------
     with open(AUDIT_DIR / "audit_summary.tsv", "w", newline="", encoding="utf-8") as fh:
