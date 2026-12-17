@@ -10,6 +10,7 @@ Reference anchors:
 """
 import csv
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -31,10 +32,65 @@ from primer_design import (                    # noqa: E402
     method1_adapter, method2_primers, tm_gc, cassette_plan,
 )
 from off_target import OffTargetIndex          # noqa: E402
+from iterate_wrky_coknock import ordered, primer_audit, products, read_rows  # noqa: E402
 from on_target import (                        # noqa: E402
     rs2_score, rs2_score_30mer, mit_hit_score, mit_guide_score, MIT_W,
     _tm_staluc, featurize, N_FEAT,
 )
+
+
+def test_wrky_primer_products_both_orientations():
+    fwd = {("Chr1", 10, "+", 20), ("Chr2", 100, "-", 20)}
+    rev = {("Chr1", 110, "-", 22), ("Chr2", 1, "+", 22), ("Chr1", 5000, "-", 22)}
+    assert products(fwd, rev, 22) == {("Chr1", 10, 131, "+"), ("Chr2", 1, 119, "-")}
+
+
+def test_wrky_primer_screen_rejects_partner_with_one_mismatch_each():
+    fwd, reverse_target = "ATGCCTGA", "CGATCAGG"
+    target = fwd + "N" * 30 + reverse_target
+    partner = "TTGCCTGA" + "N" * 30 + "CGATCAGA"
+    row = dict(candidate="test", chrom="Chr1", fwd_pos="1", product_bp=str(len(target)),
+               fwd_seq=fwd, rev_seq=revcomp(reverse_target))
+    primer_audit({"Chr1": target, "Chr2": partner}, [row], {"test": ("Chr2", 0, partner)})
+    assert row["exact_products"] == row["expected_product"] == 1
+    assert row["partner_products_le1mm_per_primer"] == 1
+    assert row["passes"] == 0
+
+
+def test_wrky_order_finds_full_start_base_match_and_preserves_identity():
+    guides = [{"protospacer": x * 20} for x in "GGGA"]
+    best = ordered(guides)
+    assert [g["protospacer"][0] for g in best] == list("GGAG")
+    assert sorted(map(id, best)) == sorted(map(id, guides))
+
+
+def test_wrky_iteration_preserves_pair_and_risk_limits():
+    base = ROOT / "results" / "09_crispr" / "coknock_4cassette"
+    out = base / "iteration1"
+    if not (out / "variant_comparison.tsv").exists():
+        pytest.skip("WRKY iteration has not been generated")
+    original = read_rows(base / "vector_plan.tsv")
+    plan = read_rows(out / "vector_plan.tsv")
+    variants = read_rows(out / "variant_comparison.tsv")
+    assays = read_rows(out / "recommended_assays.tsv")
+    for vid in ("COK01", "COK02"):
+        baseline = next(v for v in variants if v["vector_id"] == vid and v["variant"] == "BASE")
+        winner, = [v for v in variants if v["vector_id"] == vid and v["recommended"] == "1"]
+        rows = [r for r in plan if r["vector_id"] == vid]
+        assert [int(r["cassette"]) for r in rows] == [1, 2, 3, 4]
+        assert Counter(r["candidate"] for r in rows) == Counter(
+            r["candidate"] for r in original if r["vector_id"] == vid)
+        assert all(r["variant"] == winner["variant"] for r in rows)
+        assert ";".join(r["cut_site"] for r in rows) == winner["cut_sites"]
+        for metric in ("max_cfd", "max_residual_cfd"):
+            assert float(winner[metric]) <= float(baseline[metric])
+        for metric in ("qualified_assays", "domain_guides", "matched_starts"):
+            assert int(winner[metric]) >= int(baseline[metric])
+        checked = [a for a in assays if a["vector_id"] == vid]
+        assert len(checked) == int(winner["qualified_assays"])
+        for assay in checked:
+            assert assay["passes"] == "1"
+            assert assay["assayed_cut_site"] == rows[int(assay["cassette"]) - 1]["cut_site"]
 
 
 # ------------------------------------------------------------------- RS2
