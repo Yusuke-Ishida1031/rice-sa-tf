@@ -92,10 +92,10 @@ SEL_COLS = [
     "chrom", "guide_start", "guide_end", "strand", "cut_site", "gc_pct",
     "polyt", "pair_len", "bad_mark", "start_base_rule", "region_sel",
     "cds_offset_sel", "in_domain", "place_rank", "isoforms_hit", "coverage",
-    "rs2", "off_max_cfd", "off_n_le4mm", "off_sum_cfd", "off_n_gt02cfd",
-    "off_n_seed0", "mit_specificity", "off_host_cds", "off_max_cfd_screen",
-    "cfd_fallback", "off_max_cfd_nocut", "off_sum_cfd_nocut", "off_n_cocut",
-    "off_cocut_in_cds",
+    "rs2", "deepspcas9", "off_max_cfd", "off_n_le4mm", "off_sum_cfd",
+    "off_n_gt02cfd", "off_n_seed0", "mit_specificity", "off_host_cds",
+    "off_max_cfd_screen", "cfd_fallback", "off_max_cfd_nocut",
+    "off_sum_cfd_nocut", "off_n_cocut", "off_cocut_in_cds",
 ]
 OFF_COLS = [
     "candidate", "family", "symbol", "protospacer", "pam",
@@ -367,11 +367,14 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                     t["rs2"] = round(v, 6)
             # iteration-2 on-target model (same 30mer context: 4nt upstream +
             # protospacer + PAM + 3nt downstream). Lazy import so the legacy
-            # path never touches the deep-learning dependency.
+            # path never touches the deep-learning dependency. Score scale is
+            # 0-100 (official DeepSpCas9 convention, %.3f output); "" when the
+            # context is unscoreable (N bases) -- never None, which would
+            # crash the selection sort key.
             if ot_key == "deepspcas9" and up is not None:
                 from on_target_deep import deepspcas9_score
-                t["deepspcas9"] = deepspcas9_score(
-                    up + t["protospacer"] + t["pam"] + dn)
+                v = deepspcas9_score(up + t["protospacer"] + t["pam"] + dn)
+                t["deepspcas9"] = "" if v is None else round(v, 3)
             scored.append(t)
 
         log(f"{locus} {symbol or ''}: {len(targets)} targets, "
@@ -492,6 +495,8 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                         break
                 if len(selected) == N_SELECT:
                     break
+            if len(selected) == N_SELECT:
+                break
             if cov_mode == "strict" and selected and \
                     any(float(s["coverage"]) != 1.0 for s in selected):
                 cov_relaxed = "yes"
@@ -514,6 +519,7 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                 "in_domain": t["in_domain"], "place_rank": t["place_rank"],
                 "isoforms_hit": t["isoforms_hit"], "coverage": t["coverage"],
                 "rs2": t["rs2"],
+                "deepspcas9": t.get("deepspcas9", ""),
                 "off_max_cfd": t["off_max_cfd_exact"],
                 "off_n_le4mm": t["off_n_exact"],
                 "off_sum_cfd": t["off_sum_cfd_exact"],
