@@ -9,6 +9,7 @@ Reference anchors:
 - the Phase-A run outputs are re-validated structurally.
 """
 import csv
+import gzip
 import sys
 from pathlib import Path
 
@@ -362,6 +363,144 @@ def test_coknock_4cassette_outputs_consistent():
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
             exp = "ok" if row["protospacer"][0] == PROMOTER_START_BASE[row["promoter"]] else "mismatch"
             assert row["start_base_rule"] == exp
+
+
+def test_coknock_joint_selection_uses_residual_not_total_cfd():
+    """Intended partner co-cut (total CFD=1) is not residual off-target risk."""
+    from optimize_coknock import choose_vector_guides
+
+    def guide(gene, ps, cut, rs2, residual):
+        return {"candidate": gene, "locus": gene, "protospacer": ps,
+                "pam": "NGG", "cut_site": cut, "rs2": rs2,
+                "place_rank": 0, "off_max_cfd": 1.0,
+                "off_max_cfd_nocut": residual,
+                "off_sum_cfd_nocut": residual}
+
+    g1, g2 = "LOC_Os12g02440", "LOC_Os11g02520"
+    by_gene = {
+        g1: [guide(g1, "A" * 20, 100, 0.80, 0.20),
+             guide(g1, "C" * 20, 300, 0.70, 0.20),
+             guide(g1, "G" * 20, 500, 0.99, 0.90)],
+        g2: [guide(g2, "T" * 20, 1000, 0.75, 0.10),
+             guide(g2, "AC" * 10, 1200, 0.65, 0.10),
+             guide(g2, "GT" * 10, 1400, 0.99, 0.80)],
+    }
+    selected = choose_vector_guides(by_gene, [g1, g2])
+    assert len(selected) == 4
+    assert {r["protospacer"] for r in selected} == {"A" * 20, "C" * 20, "T" * 20, "AC" * 10}
+    assert max(r["off_max_cfd_nocut"] for r in selected) <= 0.6
+    assert all(r["off_max_cfd"] == 1.0 for r in selected)
+    assert {r["guide_no"] for r in selected} == {1, 2}
+
+
+def test_coknock_exact_filter_only_excludes_precise_on_target():
+    """A nearby 0-mm duplicate is residual risk, not the intended on-target."""
+    from optimize_coknock import evaluate_exact
+
+    class EmptyGeneIndex:
+        def host(self, chrom, pos):
+            return ""
+
+    target = {"locus": "G", "chrom": "Chr1", "guide_start": "100",
+              "guide_end": "119", "strand": "+", "protospacer": "A" * 20,
+              "pam": "AGG", "rs2": "0.5", "gc_pct": "0",
+              "off_max_cfd_screen": "1"}
+    self_hit = {"chrom": "Chr1", "guide_start": 100, "guide_end": 119,
+                "strand": "+", "mismatches": 0, "off_protospacer": "A" * 20,
+                "cfd": 1.0}
+    nearby = dict(self_hit, guide_start=101, guide_end=120)
+    evaluated = evaluate_exact(target, [self_hit, nearby], set(), EmptyGeneIndex(), {})
+    assert evaluated["off_n_le4mm"] == 1
+    assert evaluated["off_max_cfd_nocut"] == 1.0
+
+
+def test_coknock_partner_map_is_symmetric():
+    from optimize_coknock import co_cut_partners
+    genes = ["G1", "G2"]
+    partners = co_cut_partners(genes, {"G1": [("G2", "close_paralog", 0.96)]})
+    assert partners["G1"] == {"G2"}
+    assert partners["G2"] == {"G1"}
+
+
+def test_coknock_amplicon_lookup_checks_guide_coordinates():
+    from design_coknock import _guide_amplicons
+    meta = {"candidate": "G", "guide_no": "1", "chrom": "Chr1",
+            "guide_start": "100", "guide_end": "119", "strand": "+"}
+    good = dict(meta, pair_no="1")
+    key = ("G", "1")
+    assert _guide_amplicons(meta, {key: [good]}) == [good]
+    with pytest.raises(SystemExit):
+        _guide_amplicons(dict(meta, guide_start="101"), {key: [good]})
+
+
+def test_coknock_optimized_selection_and_primers_consistent():
+    """Optimized guides pass residual cap and have newly built T0 primers."""
+    out = ROOT / "results" / "09_crispr" / "coknock_4cassette"
+    opt = out / "optimization"
+    if not (opt / "guides_optimized.tsv").exists():
+        pytest.skip("optimized co-knockout results absent on this branch")
+    guides = list(csv.DictReader(open(opt / "guides_optimized.tsv", encoding="utf-8"),
+                                 delimiter="\t"))
+    assert len(guides) == 8
+    for row in guides:
+        assert float(row["off_max_cfd_nocut"]) <= 0.6
+        assert float(row["coverage"]) == 1.0
+    per_gene = {}
+    for row in guides:
+        per_gene.setdefault(row["candidate"], []).append(row)
+    assert len(per_gene) == 4
+    for rows in per_gene.values():
+        assert len(rows) == 2
+        assert {int(r["guide_no"]) for r in rows} == {1, 2}
+        assert abs(int(rows[0]["cut_site"]) - int(rows[1]["cut_site"])) >= 50
+
+    with gzip.open(opt / "off_targets_optimized.tsv.gz", "rt", encoding="utf-8") as fh:
+        off_rows = list(csv.DictReader(fh, delimiter="\t"))
+    assert len(off_rows) == sum(int(r["off_n_le4mm"]) for r in guides)
+    for row in off_rows:
+        if float(row["cfd"]) > 0.6:
+            assert row["cocut"] == "yes"
+
+    summaries = list(csv.DictReader(open(opt / "optimization_summary.tsv", encoding="utf-8"),
+                                    delimiter="\t"))
+    indexed = {(r["vector_id"], r["design"]): r for r in summaries}
+    improvements = []
+    for vid in ("COK01", "COK02"):
+        base, optimized = indexed[(vid, "baseline")], indexed[(vid, "optimized")]
+        assert int(optimized["n_guides"]) == 4
+        assert int(optimized["n_domain_guides"]) >= int(base["n_domain_guides"])
+        if optimized["n_domain_guides"] == base["n_domain_guides"]:
+            assert float(optimized["min_rs2"]) >= float(base["min_rs2"])
+        assert float(optimized["max_residual_cfd"]) <= 0.6
+        improvements.append(float(optimized["min_rs2"]) - float(base["min_rs2"]))
+    assert max(improvements) > 0
+
+    amplicons = list(csv.DictReader(open(opt / "amplicon_primers.tsv", encoding="utf-8"),
+                                    delimiter="\t"))
+    amp_keys = {(r["candidate"], r["guide_no"], r["guide_start"], r["guide_end"])
+                for r in amplicons}
+    for row in guides:
+        assert (row["candidate"], row["guide_no"], row["guide_start"], row["guide_end"]) in amp_keys
+
+    guide_by_id = {(r["candidate"], r["guide_no"]): r for r in guides}
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    assert len(plan) == 8
+    for row in plan:
+        source = guide_by_id[(row["candidate"], row["gene_guide_no"])]
+        for key in ("protospacer", "pam", "chrom", "guide_start", "guide_end",
+                    "strand", "cut_site", "rs2", "off_max_cfd",
+                    "off_max_cfd_nocut", "off_sum_cfd_nocut"):
+            assert row[key] == source[key]
+    final_summaries = {r["vector_id"]: r for r in csv.DictReader(
+        open(out / "vector_summary.tsv", encoding="utf-8"), delimiter="\t")}
+    for vid in ("COK01", "COK02"):
+        rows = [r for r in plan if r["vector_id"] == vid]
+        summary = final_summaries[vid]
+        assert abs(float(summary["sum_off_cfd_nocut"])
+                   - sum(float(r["off_sum_cfd_nocut"]) for r in rows)) < 1e-4
+        assert abs(float(summary["min_rs2"])
+                   - min(float(r["rs2"]) for r in rows)) < 1e-6
 
 
 def test_high_assoc_2cassette_outputs_consistent():

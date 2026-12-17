@@ -7,8 +7,9 @@
 - 启动子按 PROMOTER_CYCLE 轮换：盒 1-4 = OsU6a / OsU6c / OsU3 / OsU6b（四盒互不相同）；
 - 金门第二 PCR 配对（Zeng 2018 表 3，n=4）：B-R/2、2/3、3/4、4/B-L；
 - Method 2 重叠 PCR 一扩引物（gR-T# / U#-T#，规则同 design_primers.py）；
-- T0 判型扩增/测序引物沿用阶段 B 原表（逐 guide 不变，此处过滤为 4 基因子集）；
-- 载体级诊断酶切：扫描 4 个表达盒内部的 MluI/SpeI 位点后给出推荐酶。
+- T0 判型扩增/测序引物由 optimize_coknock.py 按最终 guide 逐位点重建；
+- 载体级诊断酶切：扫描 4 个表达盒内部的 MluI/SpeI 位点后给出推荐酶；
+- guide 选择采用双基因联合优化：总 CFD 保留预期伙伴共切，残余 CFD 单独审计。
 
 输出目录 results/09_crispr/coknock_4cassette/：
 - vector_plan.tsv        2 载体 × 4 盒 = 8 行
@@ -16,7 +17,9 @@
 - amplicon_primers.tsv   4 基因的 T0 判型引物子集（阶段 B 原表过滤）
 - vector_summary.tsv     载体级汇总（启动子、金门配对、酶切、脱靶/共切、关联靶标数）
 
-用法：python modules/crispr/design_coknock.py
+用法：
+python modules/crispr/optimize_coknock.py
+python modules/crispr/design_coknock.py
 """
 import csv
 import gzip
@@ -42,10 +45,8 @@ PAIRS = [
     {
         "vector_id": "COK01",
         "genes": ["LOC_Os12g02440", "LOC_Os11g02520"],
-        "note": ("near-identical redundant pair; dual-knockout decision v1.5. "
-                 "Genotyping caveat: LOC_Os12g02440-2F1/2R1 = LOC_Os11g02520-2F1/2R1 "
-                 "(identical oligos) and several SQ primers match both loci; "
-                 "T0 interpret the two target genes jointly."),
+        "note": ("near-identical redundant pair; intended partner co-cut is excluded "
+                 "only from residual-CFD selection; inspect total CFD and cocut detail."),
     },
     {
         "vector_id": "COK02",
@@ -59,7 +60,7 @@ PLAN_COLS = [
     "cassette_no", "gene_guide_no", "promoter", "protospacer", "pam",
     "chrom", "guide_start", "guide_end", "strand", "cut_site",
     "rs2", "gc_pct", "in_domain", "place_rank",
-    "off_max_cfd", "off_max_cfd_nocut", "off_n_cocut",
+    "off_max_cfd", "off_max_cfd_nocut", "off_sum_cfd_nocut", "off_n_cocut",
     "primer_fwd_name", "primer_fwd", "primer_fwd_tm",
     "primer_rev_name", "primer_rev", "primer_rev_tm",
     "adapter_top", "adapter_bottom", "start_base_rule", "gg_pair",
@@ -77,10 +78,11 @@ AMP_COLS = [
     "seq_primer_tm",
 ]
 SUMMARY_COLS = [
-    "vector_id", "vector_name", "genes", "note", "n_cassettes",
-    "cassette_order", "promoters", "gg_pairs", "digest_enzyme", "digest_note",
-    "max_off_cfd", "max_off_cfd_nocut", "n_cocut_sites", "cocut_detail",
-    "top20_target_counts",
+    "vector_id", "vector_name", "genes", "note", "selection_algorithm",
+    "n_cassettes", "cassette_order", "promoters", "gg_pairs",
+    "digest_enzyme", "digest_note", "min_rs2", "mean_rs2",
+    "max_off_cfd", "max_off_cfd_nocut", "sum_off_cfd_nocut",
+    "n_cocut_sites", "cocut_detail", "top20_target_counts",
 ]
 
 
@@ -121,11 +123,39 @@ def _vector_digest(protospacers):
     return "MluI", f"vector digest: MluI; {check}"
 
 
+def _guide_amplicons(meta, amp_by_guide):
+    """引物除基因/guide_no 外必须匹配坐标和链，防止混用不同版本结果。"""
+    rows = amp_by_guide.get((meta["candidate"], meta["guide_no"]), [])
+    keys = ("chrom", "guide_start", "guide_end", "strand")
+    rows = [r for r in rows if all(str(r[k]) == str(meta[k]) for k in keys)]
+    if not rows:
+        raise SystemExit(f"{meta['candidate']} g{meta['guide_no']}: "
+                         "no amplicon primers matching guide coordinates")
+    return rows
+
+
+def _t0_note(cassettes, amp_by_guide):
+    """按最终 guide 的实际 pair-1 引物生成跨基因共享提示，避免静态警告过期。"""
+    by_seq = {}
+    for meta in cassettes:
+        rows = _guide_amplicons(meta, amp_by_guide)
+        p1 = next(r for r in rows if r["pair_no"] == "1")
+        for key in ("fwd_seq", "rev_seq", "seq_primer_seq"):
+            by_seq.setdefault(p1[key], set()).add(meta["candidate"])
+    shared = [(seq, sorted(genes)) for seq, genes in by_seq.items() if len(genes) > 1]
+    if shared:
+        detail = "; ".join(f"{seq} ({'/'.join(genes)})" for seq, genes in sorted(shared))
+        return (" T0 pair-1 has cross-gene identical primer sequences: " + detail
+                + "; interpret the partner loci jointly.")
+    return " T0 pair-1 primer sequences are distinct between the partner genes."
+
+
 def main():
     out_dir = OUT_DIR / OUT_SUBDIR
+    opt_dir = out_dir / "optimization"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    with open(OUT_DIR / "guides_selected.tsv", encoding="utf-8") as fh:
+    with open(opt_dir / "guides_optimized.tsv", encoding="utf-8") as fh:
         sel = list(csv.DictReader(fh, delimiter="\t"))
     by_gene = {}
     for r in sel:
@@ -133,7 +163,7 @@ def main():
     for rows in by_gene.values():
         rows.sort(key=lambda r: int(r["guide_no"]))
 
-    with open(OUT_DIR / "amplicon_primers.tsv", encoding="utf-8") as fh:
+    with open(opt_dir / "amplicon_primers.tsv", encoding="utf-8") as fh:
         amp_all = list(csv.DictReader(fh, delimiter="\t"))
     amp_by_guide = {}
     for r in amp_all:
@@ -145,7 +175,7 @@ def main():
         order_all = list(csv.DictReader(fh, delimiter="\t"))
     universal_rows = [r for r in order_all if r["candidate"] == ""]
 
-    with gzip.open(OUT_DIR / "off_targets_selected.tsv.gz", "rt", encoding="utf-8") as fh:
+    with gzip.open(opt_dir / "off_targets_optimized.tsv.gz", "rt", encoding="utf-8") as fh:
         cocut_rows = {}
         for r in csv.DictReader(fh, delimiter="\t"):
             if r.get("cocut") == "yes":
@@ -196,6 +226,7 @@ def main():
                 "in_domain": meta["in_domain"], "place_rank": meta["place_rank"],
                 "off_max_cfd": meta["off_max_cfd"],
                 "off_max_cfd_nocut": meta["off_max_cfd_nocut"],
+                "off_sum_cfd_nocut": meta["off_sum_cfd_nocut"],
                 "off_n_cocut": meta["off_n_cocut"],
                 "primer_fwd_name": rec["primer_fwd_name"],
                 "primer_fwd": rec["primer_fwd"],
@@ -225,9 +256,7 @@ def main():
             rows = by_gene[gene]
             symbol = rows[0]["symbol"]
             for meta in rows:
-                amp_rows = amp_by_guide[(gene, meta["guide_no"])]
-                if not amp_rows:
-                    raise SystemExit(f"{gene} g{meta['guide_no']}: no amplicon primers")
+                amp_rows = _guide_amplicons(meta, amp_by_guide)
                 for r in amp_rows:
                     amp_out_rows.append({"vector_id": vid, **r})
                 p1 = [r for r in amp_rows if r["pair_no"] == "1"][0]
@@ -257,16 +286,22 @@ def main():
                         _short(meta["candidate"]), meta["guide_no"],
                         _short(c["host_locus"]), c["host_region"],
                         c["mismatches"], c["cfd"]))
+        rs2_values = [float(r["rs2"]) for r in cassettes]
         summary_rows.append({
             "vector_id": vid, "vector_name": vector_name,
             "genes": ";".join(_short(g) for g in genes),
-            "note": pair.get("note", ""), "n_cassettes": len(records),
+            "note": pair.get("note", "") + _t0_note(cassettes, amp_by_guide),
+            "selection_algorithm": "r1_pair_residual_cfd",
+            "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),
             "promoters": ";".join(rec["promoter"] for rec in records),
             "gg_pairs": ";".join(f"{pps}/{pgs}" for pps, pgs, _ in gg),
             "digest_enzyme": digest_enzyme, "digest_note": digest_note,
+            "min_rs2": "%.6f" % min(rs2_values),
+            "mean_rs2": "%.6f" % (sum(rs2_values) / len(rs2_values)),
             "max_off_cfd": "%.4f" % max(float(r["off_max_cfd"]) for r in cassettes),
             "max_off_cfd_nocut": "%.4f" % max(float(r["off_max_cfd_nocut"]) for r in cassettes),
+            "sum_off_cfd_nocut": "%.4f" % sum(float(r["off_sum_cfd_nocut"]) for r in cassettes),
             "n_cocut_sites": sum(int(r["off_n_cocut"]) for r in cassettes),
             "cocut_detail": "; ".join(cocut_detail),
             "top20_target_counts": ";".join(

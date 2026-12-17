@@ -82,6 +82,73 @@ def load_selected(path=None):
     return rows
 
 
+def build_amplicon_rows(rows, genome, flank=FLANK, n_pairs=PAIRS_PER_TF):
+    """为同一基因的一组 guide 重建 T0 扩增/测序引物。
+
+    返回 (amplicon_rows, sequencing_order_rows)，供单基因与共敲流程共用，
+    确保优化靶点后不会错误沿用旧 guide 的判型引物。
+    """
+    locus = rows[0]["candidate"]
+    symbol = rows[0]["symbol"]
+    amp_rows, seq_order_rows = [], []
+    for r in rows:
+        chrom = r["chrom"]
+        gs, ge = int(r["guide_start"]), int(r["guide_end"])
+        seq = genome[chrom][max(0, gs - 1 - flank): ge + flank]
+        off = max(0, gs - 1 - flank)
+        t_lo = gs - off
+        t_hi = ge - off
+        pairs = design_amplicon(
+            seq,
+            (max(1, t_lo - flank), max(1, t_lo - 120)),
+            (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
+            n_pairs=n_pairs,
+        )
+        if pairs:
+            sq = design_seq_primer(
+                seq, t_lo, t_hi, r["strand"],
+                min_left=max(p["fwd_pos"] for p in pairs),
+                max_right=min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs),
+            )
+        else:
+            sq = None
+        for i, p in enumerate(pairs, 1):
+            if sq is None:
+                sq_i = {"dir": "F", "pos": p["fwd_pos"], "len": p["fwd_len"],
+                        "seq": p["fwd_seq"], "tm": p["fwd_tm"]}
+                sq_name = f"{locus}-{r['guide_no']}F{i}"
+            else:
+                sq_i = sq
+                sq_name = f"{locus}-{r['guide_no']}SQ"
+            amp_rows.append({
+                "candidate": locus, "symbol": symbol,
+                "guide_no": r["guide_no"], "chrom": chrom,
+                "guide_start": gs, "guide_end": ge, "strand": r["strand"],
+                "pair_no": i,
+                "fwd_name": f"{locus}-{r['guide_no']}F{i}",
+                "fwd_seq": p["fwd_seq"], "fwd_pos": off + p["fwd_pos"],
+                "fwd_tm": p["fwd_tm"],
+                "rev_name": f"{locus}-{r['guide_no']}R{i}",
+                "rev_seq": p["rev_seq"], "rev_pos": off + p["rev_pos"],
+                "rev_tm": p["rev_tm"],
+                "product_bp": p["product_bp"],
+                "seq_primer_name": sq_name,
+                "seq_primer_dir": sq_i["dir"],
+                "seq_primer_seq": sq_i["seq"],
+                "seq_primer_pos": off + sq_i["pos"],
+                "seq_primer_tm": sq_i["tm"],
+            })
+        if sq:
+            seq_order_rows.append(_order(
+                "amplicon_seq", locus, symbol, f"{locus}-{r['guide_no']}SQ",
+                sq["seq"], f"internal seq primer ({sq['dir']})"))
+        elif pairs:
+            seq_order_rows.append(_order(
+                "amplicon_seq", locus, symbol, f"{locus}-{r['guide_no']}F1",
+                pairs[0]["fwd_seq"], "internal seq primer (F, fallback = pair-1 fwd)"))
+    return amp_rows, seq_order_rows
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--method", default="method2",
@@ -156,71 +223,9 @@ def main():
                                              "adapter bottom strand"))
 
         # ---- genotyping amplicons: one per guide -----------------------
-        for r in rows:
-            chrom = r["chrom"]
-            gs, ge = int(r["guide_start"]), int(r["guide_end"])
-            seq = genome[chrom][max(0, gs - 1 - flank): ge + flank]
-            off = max(0, gs - 1 - flank)   # 0-based start of seq in chrom
-            t_lo = gs - off                # 1-based within seq
-            t_hi = ge - off
-            pairs = design_amplicon(
-                seq,
-                (max(1, t_lo - flank), max(1, t_lo - 120)),
-                (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
-                n_pairs=PAIRS_PER_TF,
-            )
-            # SQ 引物必须完整落在该 guide 全部扩增子内部：
-            # 左界 = 各对 F 引物 5' 端最大值，右界 = 各对 R 结合窗右缘最小值
-            # （2026-11-25 审计修复 BUG-2）
-            if pairs:
-                sq = design_seq_primer(
-                    seq, t_lo, t_hi, r["strand"],
-                    min_left=max(p["fwd_pos"] for p in pairs),
-                    max_right=min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs),
-                )
-            else:
-                sq = None
-            for i, p in enumerate(pairs, 1):
-                # 无满足"内部全部扩增子"的共享 SQ 时，按对回退用该对自身的 F 引物
-                # （结合窗必在自己扩增子内；pair 1 的 F 已在订单中，备份对按需订购）
-                if sq is None:
-                    sq_i = {"dir": "F", "pos": p["fwd_pos"], "len": p["fwd_len"],
-                            "seq": p["fwd_seq"], "tm": p["fwd_tm"]}
-                    sq_name = f"{locus}-{r['guide_no']}F{i}"
-                else:
-                    sq_i = sq
-                    sq_name = f"{locus}-{r['guide_no']}SQ"
-                amp_rows.append({
-                    "candidate": locus, "symbol": symbol,
-                    "guide_no": r["guide_no"], "chrom": chrom,
-                    "guide_start": gs, "guide_end": ge, "strand": r["strand"],
-                    "pair_no": i,
-                    "fwd_name": f"{locus}-{r['guide_no']}F{i}",
-                    "fwd_seq": p["fwd_seq"], "fwd_pos": off + p["fwd_pos"],
-                    "fwd_tm": p["fwd_tm"],
-                    "rev_name": f"{locus}-{r['guide_no']}R{i}",
-                    "rev_seq": p["rev_seq"], "rev_pos": off + p["rev_pos"],
-                    "rev_tm": p["rev_tm"],
-                    "product_bp": p["product_bp"],
-                    "seq_primer_name": sq_name,
-                    "seq_primer_dir": sq_i["dir"],
-                    "seq_primer_seq": sq_i["seq"],
-                    "seq_primer_pos": off + sq_i["pos"],
-                    "seq_primer_tm": sq_i["tm"],
-                })
-            if sq:
-                order_rows.append(_order("amplicon_seq", locus, symbol,
-                                         f"{locus}-{r['guide_no']}SQ",
-                                         sq["seq"],
-                                         f"internal seq primer ({sq['dir']})"))
-            elif pairs:
-                # BUG-B 审计修复（问题4）：回退路径同样写入订单。该 guide 无
-                # 共享 SQ 时测序用 pair 1 的 F 引物，显式进 amplicon_seq 组，
-                # 防止只按该组筛选下单时遗漏（Os09g25060 情形）
-                order_rows.append(_order("amplicon_seq", locus, symbol,
-                                         f"{locus}-{r['guide_no']}F1",
-                                         pairs[0]["fwd_seq"],
-                                         "internal seq primer (F, fallback = pair-1 fwd)"))
+        new_amp_rows, seq_order_rows = build_amplicon_rows(rows, genome, flank)
+        amp_rows.extend(new_amp_rows)
+        order_rows.extend(seq_order_rows)
 
     # universal oligos once
     for grp, name, seq in UNIVERSAL_ORDER:
