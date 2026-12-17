@@ -719,3 +719,39 @@ def test_pareto_report_gate_stats(tmp_path):
     assert m["gate_unfilled_slots_due_to_hold"] == 1
 
 
+def test_phaseB_vfinal2_outputs():
+    """vfinal2 Phase B regeneration: 94 guides, 47 genes, OsbZIP60 new g2,
+    old g2 absent from Phase B design files, audit report has no FAIL."""
+    base = ROOT / "results" / "09_crispr" / "phaseB_vfinal2"
+    if not (base / "build_plan.tsv").exists():
+        pytest.skip("vfinal2 Phase B outputs not generated")
+    plan = list(csv.DictReader(open(base / "build_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    amp = list(csv.DictReader(open(base / "amplicon_primers.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    order = list(csv.DictReader(open(base / "primers_order.tsv",
+                                     encoding="utf-8"), delimiter="\t"))
+    assert len(plan) == 94 and len({r["candidate"] for r in plan}) == 47
+    assert len(order) == 487
+    by_guide = {}
+    for r in amp:
+        by_guide.setdefault((r["candidate"], r["guide_no"]), 0)
+        by_guide[(r["candidate"], r["guide_no"])] += 1
+    assert len(by_guide) == 94 and all(n >= 1 for n in by_guide.values())
+    osb = [r for r in plan if r["candidate"] == "LOC_Os07g44950"]
+    assert len(osb) == 2
+    assert {r["protospacer"] for r in osb} == {
+        "GCCCTCAAGCAGCAATTGGG", "GGGAGAGCGCGCACCAGTCG"}
+    txt = "\n".join((base / f).read_text(encoding="utf-8") for f in
+                    ("build_plan.tsv", "primers_order.tsv",
+                     "amplicon_primers.tsv"))
+    assert "CCTGGCGGTGAGGTCGGCGA" not in txt
+    audit = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_audit" / \
+        "audit_summary.tsv"
+    if audit.exists():
+        rows = list(csv.DictReader(open(audit, encoding="utf-8"),
+                                   delimiter="\t"))
+        assert all(r["status"] != "FAIL" for r in rows)
+
+
+
