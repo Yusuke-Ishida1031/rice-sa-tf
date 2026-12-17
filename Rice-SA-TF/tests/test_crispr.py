@@ -754,4 +754,30 @@ def test_phaseB_vfinal2_outputs():
         assert all(r["status"] != "FAIL" for r in rows)
 
 
+def test_functional_review_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_review"
+    if not (base / "inframe_deletion_review.tsv").exists():
+        pytest.skip("functional review outputs not generated")
+    inf = list(csv.DictReader(open(base / "inframe_deletion_review.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    pf = list(csv.DictReader(open(base / "pfam_uncovered_review.tsv",
+                                  encoding="utf-8"), delimiter="\t"))
+    assert len(inf) == 15 and len(pf) == 5
+    assert all(r["baseline_version"].startswith("vfinal2")
+               for r in inf + pf)
+    assert set(r["candidate"] for r in pf) == {
+        "LOC_Os02g45054", "LOC_Os05g50310", "LOC_Os08g34010",
+        "LOC_Os09g24820", "LOC_Os12g10630"}
+    overlap = {r["candidate"] for r in inf} & {r["candidate"] for r in pf}
+    assert overlap == {"LOC_Os02g45054", "LOC_Os09g24820", "LOC_Os12g10630"}
+    amp = list(csv.DictReader(open(base / "LOC_Os08g43090_amplicon_review.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    assert len(amp) >= 4
+    assert any(r["row_type"] == "existing_pair" for r in amp)
+    assert any(r["row_type"].startswith("candidate") for r in amp)
+    assert (base / "recipient_genotype_validation_checklist.txt").exists()
+    assert (base / "functional_review_summary.txt").exists()
+    assert (base / "README.txt").exists()
+
+
 
