@@ -24,9 +24,10 @@ Coverage (documented honestly):
   scores numerically -- different semantics.
 
 Outputs results/09_crispr/opt/v4_bulge/{bulge_off_targets.tsv,
-bulge_summary.tsv, README.txt}.
+bulge_summary.tsv, README.txt} (override with --src-dir/--out-dir: read the
+guide set from one opt/ version dir, e.g. opt/vfinal, and write next to it).
 
-Usage: python modules/crispr/bulge_scan.py
+Usage: python modules/crispr/bulge_scan.py [--src-dir DIR] [--out-dir DIR]
 """
 import csv
 import gzip
@@ -232,6 +233,17 @@ def scan_guide(index, locus, guide_no, guide, normal,
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src-dir", default=None,
+                    help="opt version dir with guides_selected.tsv + "
+                         "off_targets_selected.tsv.gz (default: baseline pair)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir (default: src dir if --src-dir, else v4 dir)")
+    args = ap.parse_args()
+    out = Path(args.out_dir) if args.out_dir else (
+        Path(args.src_dir) if args.src_dir else OPT)
+
     print("[bulge_scan] loading inputs ...", flush=True)
     tx_all = load_transcripts()
     by_locus = load_locus_transcripts(tx_all)
@@ -241,16 +253,25 @@ def main():
     index = OffTargetIndex(genome)
     print(f"[bulge_scan] index: {len(index.index):,} sites", flush=True)
 
+    if args.src_dir:
+        src = Path(args.src_dir)
+        guide_paths = [src / "guides_selected.tsv"]
+        off_paths = [src / "off_targets_selected.tsv.gz"]
+    else:
+        guide_paths = [OUT_DIR / "guides_selected.tsv",
+                       OUT_DIR / "other_family_high_assoc" / "phaseA" / "guides_selected.tsv"]
+        off_paths = [OUT_DIR / "off_targets_selected.tsv.gz",
+                     OUT_DIR / "other_family_high_assoc" / "phaseA" / "off_targets_selected.tsv.gz"]
+
     guides = []
-    for p in (OUT_DIR / "guides_selected.tsv",
-              OUT_DIR / "other_family_high_assoc" / "phaseA" / "guides_selected.tsv"):
+    for p in guide_paths:
         with open(p, encoding="utf-8") as fh:
             guides.extend(csv.DictReader(fh, delimiter="\t"))
-    print(f"[bulge_scan] {len(guides)} guides", flush=True)
+    print(f"[bulge_scan] {len(guides)} guides (src={args.src_dir or 'baseline'})",
+          flush=True)
 
     normal = set()
-    for p in (OUT_DIR / "off_targets_selected.tsv.gz",
-              OUT_DIR / "other_family_high_assoc" / "phaseA" / "off_targets_selected.tsv.gz"):
+    for p in off_paths:
         with gzip.open(p, "rt", encoding="utf-8") as fh:
             for r in csv.DictReader(fh, delimiter="\t"):
                 normal.add((r["candidate"], r["off_chrom"],
@@ -283,23 +304,27 @@ def main():
         print(f"[bulge_scan] {gi}/{len(guides)} {gid}: cand={n_cand} "
               f"novel DNA={len(dna)} RNA={len(rna)}", flush=True)
 
-    OPT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     cols = ["candidate", "guide_no", "protospacer", "bulge_type", "bulge_pos",
             "off_chrom", "off_guide_start", "off_guide_end", "off_strand",
             "off_pam", "mismatches", "cfd_bulge", "bulge_prob",
             "host_locus", "host_region"]
-    with open(OPT / "bulge_off_targets.tsv", "w", newline="", encoding="utf-8") as fh:
+    with open(out / "bulge_off_targets.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, cols, delimiter="\t")
         w.writeheader()
         w.writerows(out_rows)
-    with open(OPT / "bulge_summary.tsv", "w", newline="", encoding="utf-8") as fh:
+    with open(out / "bulge_summary.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, ["candidate", "guide_no", "n_candidates",
                                 "n_novel_dna", "n_novel_rna", "max_cfd_dna",
                                 "max_cfd_rna", "max_prob_dna", "max_prob_rna"],
                            delimiter="\t")
         w.writeheader()
         w.writerows(sum_rows)
-    with open(OPT / "README.txt", "w", encoding="utf-8", newline="\n") as fh:
+    # the version dir's own README.txt belongs to the iteration note
+    # (design_iterations); derived layers use prefixed names in src-dir mode
+    readme_name = "README_bulge.txt" if args.src_dir else "README.txt"
+    with open(out / readme_name, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"guide 来源: {args.src_dir or 'baseline（results/09_crispr + other_family phaseA）'}\n")
         fh.write("迭代4（#4 bulge 脱靶扫描，v4 = CRISPR-Bulge 模型打分版）说明\n")
         fh.write("模型: OrensteinLab/CRISPR-Bulge 5折 classification c_2 (GRU-Embd)\n")
         fh.write("      ensemble 均值 = bulge_prob (切割概率, 0-1);\n")
@@ -315,7 +340,7 @@ def main():
         fh.write("      勿直接数值比较; cfd_bulge=0 表示 CFD 权重表缺键, 行仍保留\n")
         fh.write("剔除: 普通 <=4mm 表已报告位点; guide 自身 on-target 框架;\n")
         fh.write("      position -1 含 N 的 DNA 候选 (无法进入模型字符串)\n")
-    print(f"[bulge_scan] done: {len(out_rows)} novel sites -> {OPT}")
+    print(f"[bulge_scan] done: {len(out_rows)} novel sites -> {out}")
 
 
 if __name__ == "__main__":

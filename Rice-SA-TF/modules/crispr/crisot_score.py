@@ -29,6 +29,11 @@ Caliber (documented in opt/v3_elevation_aggregation/README.txt):
   example.csv spec 0.8296024039222938. Mismatch = hard failure.
 
 Usage: python modules/crispr/crisot_score.py [--crisot-dir DIR]
+       [--src-dir DIR] [--out-dir DIR]
+  --src-dir: read guides_selected.tsv / off_targets_selected.tsv.gz from one
+    opt/ version dir (e.g. opt/vfinal) instead of the baseline pair;
+    --out-dir defaults to the src dir in that case (derived layers stay
+    next to the version they describe).
 """
 import argparse
 import csv
@@ -64,18 +69,26 @@ CMP_COLS = ["candidate", "guide_no", "mit_spec_100", "mit_spec_01",
             "crisot_spec"]
 
 
-def load_guides():
+def load_guides(src_dir=None):
+    if src_dir:
+        paths = [Path(src_dir) / "guides_selected.tsv"]
+    else:
+        paths = [BASE / "guides_selected.tsv", OTHER_A / "guides_selected.tsv"]
     rows = []
-    for p in (BASE / "guides_selected.tsv", OTHER_A / "guides_selected.tsv"):
+    for p in paths:
         with open(p, encoding="utf-8") as fh:
             rows.extend(csv.DictReader(fh, delimiter="\t"))
     return rows
 
 
-def load_offtargets():
+def load_offtargets(src_dir=None):
+    if src_dir:
+        paths = [Path(src_dir) / "off_targets_selected.tsv.gz"]
+    else:
+        paths = [BASE / "off_targets_selected.tsv.gz",
+                 OTHER_A / "off_targets_selected.tsv.gz"]
     rows = []
-    for p in (BASE / "off_targets_selected.tsv.gz",
-              OTHER_A / "off_targets_selected.tsv.gz"):
+    for p in paths:
         with gzip.open(p, "rt", encoding="utf-8") as fh:
             rows.extend(csv.DictReader(fh, delimiter="\t"))
     return rows
@@ -191,19 +204,26 @@ def write_tsv(path, cols, rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--crisot-dir", default=str(DEFAULT_CRISOT_DIR))
+    ap.add_argument("--src-dir", default=None,
+                    help="opt version dir with guides_selected.tsv + "
+                         "off_targets_selected.tsv.gz (default: baseline pair)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir (default: src dir if --src-dir, else v3 dir)")
     args = ap.parse_args()
 
-    guides = load_guides()
-    off_rows = load_offtargets()
-    print(f"[crisot_score] guides={len(guides)} off-target rows={len(off_rows)}",
-          flush=True)
+    guides = load_guides(args.src_dir)
+    off_rows = load_offtargets(args.src_dir)
+    print(f"[crisot_score] src={args.src_dir or 'baseline'} "
+          f"guides={len(guides)} off-target rows={len(off_rows)}", flush=True)
     c = load_crisot(args.crisot_dir)
     guide_out, row_out, cmp_out = score_guides(c, guides, off_rows)
 
-    OPT.mkdir(parents=True, exist_ok=True)
-    write_tsv(OPT / "crisot_guide_spec.tsv", GUIDE_COLS, guide_out)
-    write_tsv(OPT / "crisot_offtarget_scores.tsv", ROW_COLS, row_out)
-    write_tsv(OPT / "comparison_vs_mit.tsv", CMP_COLS, cmp_out)
+    out = Path(args.out_dir) if args.out_dir else (
+        Path(args.src_dir) if args.src_dir else OPT)
+    out.mkdir(parents=True, exist_ok=True)
+    write_tsv(out / "crisot_guide_spec.tsv", GUIDE_COLS, guide_out)
+    write_tsv(out / "crisot_offtarget_scores.tsv", ROW_COLS, row_out)
+    write_tsv(out / "comparison_vs_mit.tsv", CMP_COLS, cmp_out)
 
     import pandas as pd
     mit = pd.Series([r["mit_spec_01"] for r in cmp_out])
@@ -219,7 +239,7 @@ def main():
           f"g{top_old['guide_no']} mit={top_old['mit_spec_01']}")
     print(f"[crisot_score] top by CRISOT: {top_new['candidate']} "
           f"g{top_new['guide_no']} spec={top_new['crisot_spec']}")
-    print(f"[crisot_score] done -> {OPT}")
+    print(f"[crisot_score] done -> {out}")
 
 
 if __name__ == "__main__":

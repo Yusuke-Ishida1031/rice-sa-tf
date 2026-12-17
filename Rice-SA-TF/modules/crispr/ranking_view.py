@@ -21,6 +21,10 @@ Pareto: guide A dominates B iff A >= B on all four dimensions and > on at
 least one; layer 1 = non-dominated set, onion-peeled for layer rank.
 
 Usage: python modules/crispr/ranking_view.py [--w-ot .35 --w-spec .35 --w-cov .20 --w-mit .10]
+       [--src-dir DIR] [--out-dir DIR]
+  --src-dir: read guides_selected.tsv from one opt/ version dir (e.g.
+    opt/vfinal) instead of the baseline pair; --out-dir defaults to the
+    src dir in that case.
 """
 import argparse
 import csv
@@ -42,9 +46,13 @@ COLS = ["candidate", "guide_no", "protospacer", "pam", "in_domain", "place_rank"
         "rank_by_weighted"]
 
 
-def load_guides():
+def load_guides(src_dir=None):
+    if src_dir:
+        paths = [Path(src_dir) / "guides_selected.tsv"]
+    else:
+        paths = [OUT_DIR / "guides_selected.tsv", OTHER_A / "guides_selected.tsv"]
     rows = []
-    for p in (OUT_DIR / "guides_selected.tsv", OTHER_A / "guides_selected.tsv"):
+    for p in paths:
         with open(p, encoding="utf-8") as fh:
             rows.extend(csv.DictReader(fh, delimiter="\t"))
     return rows
@@ -86,12 +94,17 @@ def main():
     ap.add_argument("--w-spec", type=float, default=0.35)
     ap.add_argument("--w-cov", type=float, default=0.20)
     ap.add_argument("--w-mit", type=float, default=0.10)
+    ap.add_argument("--src-dir", default=None,
+                    help="opt version dir with guides_selected.tsv "
+                         "(default: baseline pair)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir (default: src dir if --src-dir, else v5 dir)")
     args = ap.parse_args()
     wsum = args.w_ot + args.w_spec + args.w_cov + args.w_mit
     if abs(wsum - 1.0) > 1e-9:
         raise SystemExit("weights must sum to 1.0")
 
-    raw = load_guides()
+    raw = load_guides(args.src_dir)
     rows = []
     for r in raw:
         rows.append({
@@ -116,19 +129,25 @@ def main():
     for i, r in enumerate(rows, 1):
         r["rank_by_weighted"] = i
 
-    OPT.mkdir(parents=True, exist_ok=True)
-    with open(OPT / "ranking_view.tsv", "w", newline="", encoding="utf-8") as fh:
+    out = Path(args.out_dir) if args.out_dir else (
+        Path(args.src_dir) if args.src_dir else OPT)
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "ranking_view.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, COLS, delimiter="\t")
         w.writeheader()
         w.writerows(rows)
     n_layer1 = sum(1 for r in rows if r["pareto_layer"] == 1)
-    with open(OPT / "README.txt", "w", encoding="utf-8", newline="\n") as fh:
+    # the version dir's own README.txt belongs to the iteration note
+    # (design_iterations); derived layers use prefixed names in src-dir mode
+    readme_name = "README_ranking.txt" if args.src_dir else "README.txt"
+    with open(out / readme_name, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("迭代5（#5 多目标排序视图）说明\n")
         fh.write(f"权重: ot={args.w_ot} spec={args.w_spec} cov={args.w_cov} mit={args.w_mit}\n")
+        fh.write(f"guide 来源: {args.src_dir or 'baseline（results/09_crispr + other_family phaseA）'}\n")
         fh.write("维度: d_ot=RS2, d_spec=1-off_max_cfd, d_cov=异构体覆盖, d_mit=MIT/100\n")
         fh.write("Pareto 支配关系基于四维 (d_ot,d_spec,d_cov,d_mit)，逐层剥离。\n")
         fh.write("本视图仅作展示/比较，不改变任何已交付选择。\n")
-    print(f"[ranking_view] {len(rows)} guides, layer1={n_layer1} -> {OPT}")
+    print(f"[ranking_view] {len(rows)} guides, layer1={n_layer1} -> {out}")
     print(f"[ranking_view] top-5 by weighted:")
     for r in rows[:5]:
         print(f"  #{r['rank_by_weighted']} {r['candidate']} g{r['guide_no']} "
