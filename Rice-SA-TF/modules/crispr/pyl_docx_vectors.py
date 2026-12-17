@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Build the final pYLCRISPR/Cas9-MH/B expression-vector plan for iteration 4
+"""Build the final pYLCRISPR/Cas9-MH/B expression-vector plan for an iteration
 following the monocot pYL protocol (2014 edition, unpublished lab manual).
 
 Only derived primer/assembly tables are written to the repository; the manual
@@ -18,17 +18,18 @@ Conventions taken from the manual:
 - One-pot BsaI + T4 ligase Golden Gate ("边切边连", step 10) into uncut
   pYLCRISPR/Cas9-MH (HPT) or pYLCRISPR/Cas9-MB (Bar).
 
-Inputs: results/09_crispr/iteration4/{coknock_4cassette,high_assoc_2cassette,
-other_family_high_assoc}/vector_plan.tsv (selected guides of iteration 4).
-Outputs: results/09_crispr/iteration4/pyl_docx_build/
+Inputs: results/09_crispr/iteration<N>/{coknock_4cassette,high_assoc_2cassette,
+other_family_high_assoc}/vector_plan.tsv (selected guides of that iteration).
+Outputs: results/09_crispr/iteration<N>/pyl_docx_build/
   pyl_vector_plan.tsv          40 cassettes / 18 vectors, final promoters and
                                both primer rounds
   pyl_vector_summary.tsv       18 vectors, one row each
   pyl_primers_order.tsv        order-ready oligo list
   pyl_second_round_primers.tsv all 16 manual position primers (used flag)
 
-Usage: python modules/crispr/pyl_docx_vectors.py
+Usage: python modules/crispr/pyl_docx_vectors.py [--iteration 4]
 """
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -180,6 +181,12 @@ def _order(group, vid, candidate, symbol, name, seq, note):
 
 
 def main():
+    global ITER, OUT_DIR
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--iteration", type=int, default=4)
+    args = ap.parse_args()
+    ITER = ROOT / "results" / "09_crispr" / f"iteration{args.iteration}"
+    OUT_DIR = ITER / "pyl_docx_build"
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     vectors = load_vectors()
     plan_rows, summary_rows, order_rows = [], [], []
