@@ -509,3 +509,112 @@ def test_crisot_anchors_and_v3_outputs():
             r["off_chrom"], r["off_guide_start"], r["off_23nt"])
            for r in scored}
     assert got == expect
+
+
+# --------------------------------------------------- Iteration 4: bulge scan
+def _bulge_tokens_ref(g_str, t_str):
+    """Independent notebook-convention tokenizer (golden check for
+    crispr_bulge_model.tokenize_pair; token = 5*g+t over ACGT-, N->diagonal)."""
+    alpha = "ACGT-"
+    idx = {c: i for i, c in enumerate(alpha)}
+    out = []
+    for gc, tc in zip(g_str.rjust(24, "-"), t_str.rjust(24, "-")):
+        if gc == "N":
+            c = 4 if tc == "-" else idx[tc]
+            out.append(5 * c + c)
+        else:
+            a = 4 if gc == "-" else idx[gc]
+            b = 4 if tc == "-" else idx[tc]
+            out.append(5 * a + b)
+    return out
+
+
+def test_bulge_token_mapping():
+    from crispr_bulge_model import tokenize_pair
+    # content tokens sit at the tail (leading '-' pads fill to 24):
+    # plain pair, DNA bulge (guide gap), RNA bulge (off gap), N diagonal
+    assert tokenize_pair("AA" + "NGG", "AT" + "TGG").tolist()[-5:] == \
+        [0, 3, 18, 12, 12]           # (N, T) -> diagonal T
+    assert tokenize_pair("A-" + "NGG", "AA" + "TGG").tolist()[-5:] == \
+        [0, 20, 18, 12, 12]          # ("-", A) = DNA bulge; (N,T) diagonal
+    assert tokenize_pair("AA" + "NGG", "A-" + "TGG").tolist()[-5:] == \
+        [0, 4, 18, 12, 12]           # (A, "-") = RNA bulge; (N,T) diagonal
+    ref = _bulge_tokens_ref("ACGTACGTACGTACGTACGTNGG",
+                            "ACGTACGTACGTACGTACGTAGG")
+    got = tokenize_pair("ACGTACGTACGTACGTACGTNGG",
+                        "ACGTACGTACGTACGTACGTAGG").tolist()
+    assert got == ref
+    assert len(got) == 24 and got[-1] == 5 * 2 + 2  # (G, G) PAM pair at tail
+    # 23-char RNA strings left-pad both sides to 24 (Padding_type.GAP)
+    g23 = "ACGTACGTACGTACGTACGTNGG"
+    t23 = "CGTACG-TACGTACGTACGTAGG"
+    pad_ref = _bulge_tokens_ref(g23.rjust(24, "-"), t23.rjust(24, "-"))
+    assert tokenize_pair(g23, t23).tolist() == pad_ref
+
+
+def test_bulge_scan_planted_sites():
+    from crispr_bulge_model import ensemble_probs, tokenize_pair
+    from bulge_scan import scan_guide
+
+    g = GUIDE_B = "ATGCGTACGTTAGCCAGTCA"
+    flank = "ATATATAT" * 12
+    dna_b, rna_b = 9, 11
+    w21 = g[:dna_b] + "A" + g[dna_b:]                 # extra base at slot 9
+    w21_mm = w21[:12] + ("C" if w21[12] != "C" else "G") \
+        + w21[13:17] + ("G" if w21[17] != "G" else "T") + w21[18:]
+    g_rna_del = g[:rna_b] + g[rna_b + 1:]             # genomic = guide minus base 11
+    chrom = (flank + g + "AGG" + flank                # on-target
+             + w21 + "AGG" + flank                    # DNA bulge (mm 0)
+             + w21_mm + "AGG" + flank                 # DNA bulge (2 seed mm)
+             + "A" + g_rna_del + "AGG" + flank)       # RNA bulge (mm 0)
+    idx = OffTargetIndex({"c1": chrom})
+    i_ont = len(flank)
+    i_dna = i_ont + 23 + len(flank)
+    i_dna2 = i_dna + 24 + len(flank)
+    i_rna = i_dna2 + 24 + len(flank)
+
+    hits, n_cand = scan_guide(idx, "LOC_TEST", 1, GUIDE_B, set(),
+                              "c1", i_ont, ensemble_probs)
+    # on-target frame never reported
+    assert all(h["off_guide_start"] != i_ont + 1 for h in hits)
+    # planted DNA bulge (exact): frame starts at w21[1], PAM AGG. Both the
+    # perfect alignment (b=9, mm=0) and a shifted one (b=8, mm=1) stay under
+    # the 4mm cap; dedup keeps the model's best-scoring alignment, so assert
+    # consistency instead of a specific b.
+    dna = [h for h in hits if h["bulge_type"] == "DNA"
+           and h["off_guide_start"] == i_dna + 2]
+    assert len(dna) == 1
+    d0 = dna[0]
+    assert d0["off_pam"] == "AGG"
+    assert d0["bulge_pos"] in (dna_b - 1, dna_b)
+    assert (d0["mismatches"] == 0) == (d0["cfd_bulge"] == 1.0)
+    assert (d0["mismatches"] == 0) == (d0["bulge_pos"] == dna_b)
+    assert 0.0 <= d0["bulge_prob"] <= 1.0
+    # planted DNA bulge with 2 seed-region mismatches: recalled via <=2mm
+    # expansion of the bulge-shifted seed query (several b alignments can
+    # stay under the 4mm cap; dedup keeps the best -- assert recall only)
+    dna2 = [h for h in hits if h["bulge_type"] == "DNA"
+            and h["off_guide_start"] == i_dna2 + 2]
+    assert len(dna2) >= 1
+    assert all(h["mismatches"] <= 4 for h in dna2)
+    # planted RNA bulge: genomic = guide minus base 11; frame at 'A' prefix
+    rna = [h for h in hits if h["bulge_type"] == "RNA"
+           and h["off_guide_start"] == i_rna + 1]
+    assert len(rna) == 1
+    r0 = rna[0]
+    assert r0["off_pam"] == "AGG"
+    # mm=0 alignment is unique to the true bulge slot (b=11); dedup keeps
+    # the model's best row, so assert the perfect alignment when it wins
+    assert r0["bulge_pos"] in (rna_b - 1, rna_b)
+    assert (r0["mismatches"] == 0) == (r0["cfd_bulge"] == 1.0)
+    assert 0.0 <= r0["bulge_prob"] <= 1.0
+    # golden token check on the planted DNA hit, notebook convention:
+    # guide side 21 slots (gap at b) + NGG, off side 21 real bases + AGG
+    g_str = g[:dna_b] + "-" + g[dna_b:] + "NGG"
+    t_str = w21 + "AGG"
+    assert len(g_str) == len(t_str) == 24
+    expect = _bulge_tokens_ref(g_str, t_str)
+    got = tokenize_pair(g_str, t_str).tolist()
+    assert got == expect
+    # cfd_bulge continuity column is consistent with the reported
+    # alignment (mm=0 -> PAM-only CFD=1.0; shifted alignments score <1)
