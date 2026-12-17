@@ -20,6 +20,11 @@ Outputs <final_dir>/reliability_guides.tsv (94 paired slots) +
 This script is a reporting layer -- it never re-selects guides.
 
 Usage: python modules/crispr/reliability_compare.py [--final-dir DIR]
+       [--base-dir DIR] [--out-dir DIR]
+  --base-dir: compare against this opt version's guides_selected.tsv
+    (e.g. opt/vfinal) instead of the v2.10 baseline pair; baseline CRISOT /
+    bulge stats then come from the base dir too.
+  --out-dir: output dir (default: final dir).
 """
 import argparse
 import csv
@@ -121,27 +126,39 @@ def main():
     ap.add_argument("--final-dir", default=None,
                     help="opt version dir of the combined run "
                          "(default: opt/vfinal)")
+    ap.add_argument("--base-dir", default=None,
+                    help="compare against this opt version dir instead of "
+                         "the v2.10 baseline pair")
+    ap.add_argument("--out-dir", default=None,
+                    help="output dir (default: final dir)")
     args = ap.parse_args()
     final_dir = Path(args.final_dir) if args.final_dir else OPT / "vfinal"
+    base_dir = Path(args.base_dir) if args.base_dir else None
+    out_dir = Path(args.out_dir) if args.out_dir else final_dir
 
-    old_rows = load_baseline_guides()
+    old_rows = (read_tsv(base_dir / "guides_selected.tsv") if base_dir
+                else load_baseline_guides())
     new_rows = read_tsv(final_dir / "guides_selected.tsv")
     old = {(r["candidate"], int(r["guide_no"])): r for r in old_rows}
     new = {(r["candidate"], int(r["guide_no"])): r for r in new_rows}
-    print(f"[reliability] baseline guides={len(old)} final guides={len(new)}",
+    print(f"[reliability] base guides={len(old)} final guides={len(new)}",
           flush=True)
 
-    # ---- DeepSpCas9 for the baseline set (same weight + context rule) ----
+    # ---- DeepSpCas9 for the base set (same weight + context rule) ----
     from on_target_deep import deepspcas9_score
-    genome = load_genome(sorted({r["chrom"] for r in old_rows}))
+    need_ctx = [r for r in old_rows if r.get("deepspcas9", "") == ""]
+    genome = load_genome(sorted({r["chrom"] for r in need_ctx})) if need_ctx else {}
     n_unscored = 0
     for k, r in old.items():
+        if r.get("deepspcas9", "") != "":
+            r["_deep"] = r["deepspcas9"]
+            continue
         ctx = ctx30(genome, r)
         v = deepspcas9_score(ctx) if ctx else None
         if v is None:
             n_unscored += 1
         r["_deep"] = "" if v is None else round(v, 3)
-    print(f"[reliability] baseline deepspcas9 scored={len(old) - n_unscored} "
+    print(f"[reliability] base deepspcas9 scored={len(old) - n_unscored} "
           f"unscoreable={n_unscored}", flush=True)
 
     # ---- paired slot table -----------------------------------------------
@@ -174,8 +191,8 @@ def main():
             "d_deepspcas9": fmt(nd - od) if (od is not None and nd is not None) else "",
             "d_off_max_cfd": fmt(noff - ooff) if (ooff is not None and noff is not None) else "",
         })
-    final_dir.mkdir(parents=True, exist_ok=True)
-    with open(final_dir / "reliability_guides.tsv", "w", newline="",
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "reliability_guides.tsv", "w", newline="",
               encoding="utf-8") as fh:
         w = csv.DictWriter(fh, SLOT_COLS, delimiter="\t")
         w.writeheader()
@@ -193,9 +210,11 @@ def main():
     fb_new = sum(1 for r in new_rows if r.get("cfd_fallback") == "yes")
     cov_new = [float(s["new_coverage"]) for s in slots if s["new_coverage"]]
     cov_old = [float(s["old_coverage"]) for s in slots if s["old_coverage"]]
-    spec_o = spec_stats(V3 / "crisot_guide_spec.tsv")
+    spec_o = spec_stats((base_dir / "crisot_guide_spec.tsv") if base_dir
+                        else (V3 / "crisot_guide_spec.tsv"))
     spec_n = spec_stats(final_dir / "crisot_guide_spec.tsv")
-    bul_o = bulge_stats(V4 / "bulge_summary.tsv")
+    bul_o = bulge_stats((base_dir / "bulge_summary.tsv") if base_dir
+                        else (V4 / "bulge_summary.tsv"))
     bul_n = bulge_stats(final_dir / "bulge_summary.tsv")
 
     def num(v, nd=4):
@@ -259,7 +278,7 @@ def main():
          num(bul_n["max_prob"]) if bul_n else "missing",
          "", "全组最大 bulge 切割概率"),
     ]
-    with open(final_dir / "reliability_summary.tsv", "w", newline="",
+    with open(out_dir / "reliability_summary.tsv", "w", newline="",
               encoding="utf-8") as fh:
         w = csv.DictWriter(fh, ["metric", "baseline", "vfinal", "delta", "note"],
                            delimiter="\t")
@@ -268,8 +287,8 @@ def main():
                      "delta": d, "note": nt}
                     for m, b, f, d, nt in summary)
 
-    print(f"[reliability] paired slots -> {final_dir / 'reliability_guides.tsv'}")
-    print(f"[reliability] summary -> {final_dir / 'reliability_summary.tsv'}")
+    print(f"[reliability] paired slots -> {out_dir / 'reliability_guides.tsv'}")
+    print(f"[reliability] summary -> {out_dir / 'reliability_summary.tsv'}")
     for m, b, f, d, nt in summary:
         print(f"  {m:32s} baseline={b!s:>12s} vfinal={f!s:>12s}  {nt}")
 
