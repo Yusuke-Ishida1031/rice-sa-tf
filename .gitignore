@@ -1,6 +1,11 @@
 # 本地凭据（含 NCBI API key，不入库）
 Rice-SA-TF/config/ncbi.env
 
+# DeepSpCas9 权重（官方许可学术非商用且禁止再分发，不入库；
+# 每人从 https://www.deepcrispr.info/download 下载归档后用
+# modules/crispr/convert_deepspcas9_onnx.py 自行转换）
+Rice-SA-TF/modules/crispr/data/deepspcas9.onnx
+
 # Python 缓存
 __pycache__/
 *.pyc
