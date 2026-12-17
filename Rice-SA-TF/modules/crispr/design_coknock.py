@@ -30,9 +30,11 @@ from constants import (  # noqa: E402
     DIAG_SITES, SGRNA_SCAFFOLD_76, SGRNA_TERMINATOR,
 )
 from primer_design import (  # noqa: E402
-    cassette_plan, method2_primers, tm_gc,
+    cassette_plan, design_amplicon, design_seq_primer, method2_primers, tm_gc,
 )
-from reference import OUT_DIR  # noqa: E402
+from reference import (  # noqa: E402
+    OUT_DIR, load_genome, load_transcripts,
+)
 
 OUT_SUBDIR = "coknock_4cassette"
 
@@ -121,11 +123,81 @@ def _vector_digest(protospacers):
     return "MluI", f"vector digest: MluI; {check}"
 
 
+def _design_amplicons_for_guides(guide_rows, flanks=(600, 1000, 1500),
+                                 n_pairs=6):
+    """Design T0 genotyping amplicons for any selected guide; expand the
+    search flank (600 -> 1000 -> 1500 bp) until 6 primer pairs are found."""
+    tx_all = load_transcripts()
+    chroms = sorted({t.chrom for t in tx_all.values()})
+    genome = load_genome(chroms)
+    amp_by_guide = {}
+    for r in guide_rows:
+        chrom = r["chrom"]
+        gs, ge = int(r["guide_start"]), int(r["guide_end"])
+        best = None
+        for flank in flanks:
+            start = max(0, gs - 1 - flank)
+            seq = genome[chrom][start: ge + flank]
+            off = start
+            t_lo, t_hi = gs - off, ge - off
+            pairs = design_amplicon(
+                seq,
+                (max(1, t_lo - flank), max(1, t_lo - 120)),
+                (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
+                n_pairs=n_pairs,
+            )
+            if best is None or len(pairs) > len(best[0]):
+                best = (pairs, seq, off, t_lo, t_hi, flank)
+            if len(pairs) >= n_pairs:
+                break
+        pairs, seq, off, t_lo, t_hi, _flank = best
+        if pairs:
+            sq = design_seq_primer(
+                seq, t_lo, t_hi, r["strand"],
+                min_left=max(p["fwd_pos"] for p in pairs),
+                max_right=min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs),
+            )
+        else:
+            sq = None
+        rows = []
+        for i, p in enumerate(pairs, 1):
+            if sq is None:
+                sq_i = {"dir": "F", "pos": p["fwd_pos"], "len": p["fwd_len"],
+                        "seq": p["fwd_seq"], "tm": p["fwd_tm"]}
+                sq_name = f"{r['candidate']}-{r['guide_no']}F{i}"
+            else:
+                sq_i = sq
+                sq_name = f"{r['candidate']}-{r['guide_no']}SQ"
+            rows.append({
+                "candidate": r["candidate"], "symbol": r["symbol"],
+                "guide_no": r["guide_no"], "chrom": chrom,
+                "guide_start": gs, "guide_end": ge, "strand": r["strand"],
+                "pair_no": str(i),
+                "fwd_name": f"{r['candidate']}-{r['guide_no']}F{i}",
+                "fwd_seq": p["fwd_seq"], "fwd_pos": off + p["fwd_pos"],
+                "fwd_tm": p["fwd_tm"],
+                "rev_name": f"{r['candidate']}-{r['guide_no']}R{i}",
+                "rev_seq": p["rev_seq"], "rev_pos": off + p["rev_pos"],
+                "rev_tm": p["rev_tm"], "product_bp": str(p["product_bp"]),
+                "seq_primer_name": sq_name,
+                "seq_primer_dir": sq_i["dir"],
+                "seq_primer_seq": sq_i["seq"],
+                "seq_primer_pos": off + sq_i["pos"],
+                "seq_primer_tm": sq_i["tm"],
+            })
+        amp_by_guide[(r["candidate"], r["guide_no"])] = rows
+    return amp_by_guide
+
+
 def main():
     out_dir = OUT_DIR / OUT_SUBDIR
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    with open(OUT_DIR / "guides_selected.tsv", encoding="utf-8") as fh:
+    # Iteration 2: prefer the jointly optimised co-knockout guide table when
+    # present; otherwise fall back to the Phase A baseline table.
+    opt_guides = out_dir / "guides_selected.tsv"
+    guide_src = opt_guides if opt_guides.exists() else OUT_DIR / "guides_selected.tsv"
+    with open(guide_src, encoding="utf-8") as fh:
         sel = list(csv.DictReader(fh, delimiter="\t"))
     by_gene = {}
     for r in sel:
@@ -133,19 +205,17 @@ def main():
     for rows in by_gene.values():
         rows.sort(key=lambda r: int(r["guide_no"]))
 
-    with open(OUT_DIR / "amplicon_primers.tsv", encoding="utf-8") as fh:
-        amp_all = list(csv.DictReader(fh, delimiter="\t"))
-    amp_by_guide = {}
-    for r in amp_all:
-        amp_by_guide.setdefault((r["candidate"], r["guide_no"]), []).append(r)
-    for rows in amp_by_guide.values():
-        rows.sort(key=lambda r: int(r["pair_no"]))
+    pair_genes = {g for pair in PAIRS for g in pair["genes"]}
+    amp_by_guide = _design_amplicons_for_guides(
+        [r for r in sel if r["candidate"] in pair_genes])
 
     with open(OUT_DIR / "primers_order.tsv", encoding="utf-8") as fh:
         order_all = list(csv.DictReader(fh, delimiter="\t"))
     universal_rows = [r for r in order_all if r["candidate"] == ""]
 
-    with gzip.open(OUT_DIR / "off_targets_selected.tsv.gz", "rt", encoding="utf-8") as fh:
+    cok_off = out_dir / "off_targets_selected.tsv.gz"
+    off_path = cok_off if cok_off.exists() else OUT_DIR / "off_targets_selected.tsv.gz"
+    with gzip.open(off_path, "rt", encoding="utf-8") as fh:
         cocut_rows = {}
         for r in csv.DictReader(fh, delimiter="\t"):
             if r.get("cocut") == "yes":
@@ -170,6 +240,13 @@ def main():
             cassettes.extend(rows)
         if len(cassettes) != 4:
             raise SystemExit(f"{vid}: expected 4 guides, got {len(cassettes)}")
+
+        # Iteration 2: order each gene's two guides onto its two cassette
+        # promoters to maximise start-base regularity and minimise Tm spread.
+        from coknock_opt import assign_cassettes
+        g_a = assign_cassettes(cassettes[0:2], ["OsU6a", "OsU6c"])
+        g_b = assign_cassettes(cassettes[2:4], ["OsU3", "OsU6b"])
+        cassettes = [r["row"] for r in g_a] + [r["row"] for r in g_b]
 
         guides = [(i + 1, r["protospacer"]) for i, r in enumerate(cassettes)]
         records, gg = cassette_plan(guides, method="method2")
@@ -260,7 +337,12 @@ def main():
         summary_rows.append({
             "vector_id": vid, "vector_name": vector_name,
             "genes": ";".join(_short(g) for g in genes),
-            "note": pair.get("note", ""), "n_cassettes": len(records),
+            "note": pair.get("note", "") + (
+                " | Iter2: joint guide re-selection under exact CFD<=0.6 gate; "
+                "domain priority; start-base/Tm-aware cassette order; "
+                "adaptive-flank (600->1000->1500 bp) genotyping amplicons."
+                if opt_guides.exists() else ""),
+            "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),
             "promoters": ";".join(rec["promoter"] for rec in records),
             "gg_pairs": ";".join(f"{pps}/{pgs}" for pps, pgs, _ in gg),
