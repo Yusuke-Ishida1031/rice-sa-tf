@@ -105,13 +105,22 @@ def load_ensemble(weights_dir=None):
     return _ENSEMBLE
 
 
-def ensemble_probs(tokens):
-    """Mean classification probability over the 5 folds.
+def ensemble_probs_folds(tokens):
+    """Per-fold classification probabilities, shape [5, N].
 
-    tokens: int32 array [N,24] -> float32 [N].
+    tokens: int32 array [N,24].  Used by the safety gate for model-level
+    review (fold agreement / spread), not just the ensemble mean.
     """
     sessions = load_ensemble()
     tokens = np.ascontiguousarray(tokens, dtype=np.int32)
     preds = [s.run(None, {s.get_inputs()[0].name: tokens})[0].ravel()
              for s in sessions]
-    return np.mean(preds, axis=0).astype(np.float32)
+    return np.stack(preds, axis=0).astype(np.float32)
+
+
+def ensemble_probs(tokens):
+    """Mean classification probability over the 5 folds.
+
+    tokens: int32 array [N,24] -> float32 [N].
+    """
+    return ensemble_probs_folds(tokens).mean(axis=0).astype(np.float32)

@@ -85,7 +85,7 @@ ALL_COLS = [
     "cds_offset_sel", "in_domain", "place_rank", "isoforms_hit", "coverage",
     "rs2", "off_max_cfd_screen", "off_n_le4mm_screen", "off_host_cds_screen",
     "off_sum_cfd_screen", "off_n_gt02cfd_screen", "off_n_seed0_screen",
-    "selected",
+    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate", "selected",
 ]
 SEL_COLS = [
     "candidate", "family", "symbol", "guide_no", "protospacer", "pam",
@@ -96,6 +96,7 @@ SEL_COLS = [
     "off_n_gt02cfd", "off_n_seed0", "mit_specificity", "off_host_cds",
     "off_max_cfd_screen", "cfd_fallback", "off_max_cfd_nocut",
     "off_sum_cfd_nocut", "off_n_cocut", "off_cocut_in_cds",
+    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate", "pool_sort_rank",
 ]
 OFF_COLS = [
     "candidate", "family", "symbol", "protospacer", "pam",
@@ -241,7 +242,9 @@ def selection_sort_key(t, cov_mode="off", ot_key="rs2"):
 
 
 def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
-               cov_mode="off", ot_key="rs2"):
+               cov_mode="off", ot_key="rs2",
+               bulge_gate=False, bulge_hard_prob=0.9,
+               bulge_med_prob=0.5, bulge_fold_min=0.8):
     """Phase A core: design guides for an explicit candidate set.
 
     candidates: [(locus, family, symbol)]; members: locus -> dict with
@@ -249,6 +252,10 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
     paralogs: locus -> [(homolog_locus, class, identity)].
     cov_mode / ot_key: see selection_sort_key (defaults reproduce the
     v2.10 baseline behaviour exactly).
+    bulge_gate: when True, apply the Stage-1 bulge safety gate before
+    activity ranking (hard_exclude / manual_review are held out of automatic
+    selection and written to bulge_gate_decisions.tsv; only pass candidates
+    are ranked and selected). Default False preserves v2.10/vfinal behaviour.
     """
     log("loading candidates / annotations")
     if ot_key == "deepspcas9":
@@ -288,10 +295,14 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
     log(f"index built: {len(index.index):,} PAM sites")
 
     gene_ix = GeneIndex(tx_all)
+    pfam = load_pfam() if bulge_gate else None
+    if bulge_gate:
+        from safety_gate import evaluate_bulge_gate, gate_reason
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     all_rows, sel_rows, off_rows, sum_rows = [], [], [], []
+    gate_trail_rows, slot_summary_rows, selected_top_hit_rows = [], [], []
     for locus, family, symbol in candidates:
         mrow = members.get(locus, {})
         iso_used = mrow.get("isoform_used", "")
@@ -409,8 +420,11 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
         # to ideal GC (final tiebreak)
         pool.sort(key=lambda t: selection_sort_key(t, cov_mode=cov_mode,
                                                    ot_key=ot_key))
+        pool_rank = {id(t): i for i, t in enumerate(pool, 1)}
 
         selected, cfd_fallback = [], "no"
+        gene_eval = []
+        bulge_cache = {}
 
         def exact_verify(t):
             """Exhaustive rescan of one candidate; the fast screen can only
@@ -486,6 +500,23 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                     if any(abs(t["cut_site"] - s["cut_site"]) < MIN_CUT_SPACING
                            for s in selected):
                         continue
+                    if bulge_gate:
+                        gate = bulge_cache.get(id(t))
+                        if gate is None:
+                            gate = evaluate_bulge_gate(
+                                index, locus, t["protospacer"], t_chosen.chrom,
+                                t["guide_start"], t["strand"], gene_ix,
+                                by_locus, pfam, cocut_partners.get(locus, set()),
+                                hard_prob=bulge_hard_prob,
+                                med_prob=bulge_med_prob,
+                                fold_min=bulge_fold_min)
+                            bulge_cache[id(t)] = gate
+                            t["bulge_max_prob"] = gate["max_prob"]
+                            t["bulge_max_cds_off"] = gate["max_cds_off"]
+                            t["bulge_gate"] = gate["gate"]
+                            gene_eval.append((t, gate))
+                        if gate["gate"] != "pass":
+                            continue
                     exact_verify(t)
                     m = t["off_max_cfd_exact"]
                     if m is None or m > cap:
@@ -505,8 +536,11 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             cfd_fallback = "yes"
 
         sel_paralog_risk = "no"
+        sel_ids = {id(t) for t in selected}
+        sel_guide_no = {}
         for i, t in enumerate(sorted(selected,
                                      key=lambda x: x["place_rank"]), 1):
+            sel_guide_no[id(t)] = i
             sel_rows.append({
                 "candidate": locus, "family": family, "symbol": symbol,
                 "guide_no": i, "protospacer": t["protospacer"], "pam": t["pam"],
@@ -533,6 +567,10 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                 "off_sum_cfd_nocut": t["off_sum_cfd_nocut_exact"],
                 "off_n_cocut": t["off_n_cocut_exact"],
                 "off_cocut_in_cds": t["off_cocut_in_cds_exact"],
+                "bulge_max_prob": t.get("bulge_max_prob", ""),
+                "bulge_max_cds_off": t.get("bulge_max_cds_off", ""),
+                "bulge_gate": t.get("bulge_gate", ""),
+                "pool_sort_rank": pool_rank.get(id(t), ""),
             })
             rows = annotate_off_rows(t, t["exact_sites"][:MAX_OFF_ROWS],
                                      gene_ix, by_locus, cand_set, fam_off,
@@ -562,7 +600,91 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             "off_max_cfd_nocut": max(
                 (s["off_max_cfd_nocut_exact"] for s in selected), default=""),
         })
-        sel_ids = {id(t) for t in selected}
+        if bulge_gate:
+            n_pass = sum(1 for _t, g in gene_eval if g["gate"] == "pass")
+            n_review = sum(1 for _t, g in gene_eval if g["gate"] == "review")
+            n_excl = sum(1 for _t, g in gene_eval if g["gate"] == "excluded")
+            slots_filled = len(selected)
+            slots_unfilled = max(0, N_SELECT - slots_filled)
+            due_hold = slots_unfilled if (n_review > 0 and slots_unfilled > 0) else 0
+            slot_summary_rows.append({
+                "locus": locus, "symbol": symbol or "",
+                "slots_required": N_SELECT, "slots_filled": slots_filled,
+                "slots_unfilled": slots_unfilled,
+                "slots_unfilled_due_to_hold": due_hold,
+                "n_evaluated": len(gene_eval), "n_pass": n_pass,
+                "n_review": n_review, "n_hard_exclude": n_excl,
+                "review_candidates": ";".join(
+                    t["protospacer"] for t, g in gene_eval
+                    if g["gate"] == "review"),
+                "selected_guides": ";".join(
+                    s["protospacer"] for s in selected),
+                "note": ("hold: review candidates are NOT auto-selected; "
+                         "unfilled slot(s) need manual decision")
+                if due_hold else "",
+            })
+            for t, gate in gene_eval:
+                top = gate["risk_hits"][0] if gate["risk_hits"] else None
+                gate_trail_rows.append({
+                    "locus": locus, "symbol": symbol or "",
+                    "protospacer": t["protospacer"], "pam": t["pam"],
+                    "chrom": t_chosen.chrom, "guide_start": t["guide_start"],
+                    "guide_end": t["guide_end"], "strand": t["strand"],
+                    "cut_site": t["cut_site"], "place_rank": t["place_rank"],
+                    "coverage": t["coverage"], "bad_mark": t["bad_mark"],
+                    "rs2": t.get("rs2", ""),
+                    "deepspcas9": t.get("deepspcas9", ""),
+                    "off_max_cfd_screen": t.get("off_max_cfd", ""),
+                    "off_max_cfd_exact": t.get("off_max_cfd_exact", ""),
+                    "off_n_le4mm": t.get("off_n_exact", ""),
+                    "off_host_cds": t.get("off_host_cds_exact", ""),
+                    "mit_specificity": t.get("mit_specificity_exact", ""),
+                    "bulge_max_prob": gate["max_prob"],
+                    "bulge_max_cds_off": gate["max_cds_off"],
+                    "gate": gate["gate"], "reason": gate_reason(gate),
+                    "top_bulge_type": top["bulge_type"] if top else "",
+                    "top_bulge_pos": top["bulge_pos"] if top else "",
+                    "top_mismatches": top["mismatches"] if top else "",
+                    "top_cfd_bulge": top["cfd_bulge"] if top else "",
+                    "top_prob": top["prob"] if top else "",
+                    "top_fold_min": top["fold_min"] if top else "",
+                    "top_fold_max": top["fold_max"] if top else "",
+                    "top_host": top["host_locus"] if top else "",
+                    "top_region": top["host_region"] if top else "",
+                    "top_consequence": top["consequence"] if top else "",
+                    "top_cds_offset": top["cds_offset"] if top else "",
+                    "top_pfam": top["pfam"] if top else "",
+                    "pool_sort_rank": pool_rank.get(id(t), ""),
+                    "final_guide_no": sel_guide_no.get(id(t), ""),
+                    "selected": "yes" if id(t) in sel_ids else "no",
+                })
+                if id(t) in sel_ids:
+                    for h in gate.get("top_hits", []):
+                        selected_top_hit_rows.append({
+                            "locus": locus, "symbol": symbol or "",
+                            "guide_no": sel_guide_no.get(id(t), ""),
+                            "protospacer": t["protospacer"],
+                            "bulge_type": h["bulge_type"],
+                            "bulge_pos": h["bulge_pos"],
+                            "mismatches": h["mismatches"],
+                            "cfd_bulge": h["cfd_bulge"],
+                            "bulge_prob": h["prob"],
+                            "fold_min": h["fold_min"],
+                            "fold_max": h["fold_max"],
+                            "off_chrom": h["off_chrom"],
+                            "off_guide_start": h["off_guide_start"],
+                            "off_guide_end": h["off_guide_end"],
+                            "off_strand": h["off_strand"],
+                            "off_pam": h["off_pam"],
+                            "host_locus": h["host_locus"],
+                            "host_region": h["host_region"],
+                            "consequence": h["consequence"],
+                            "cds_offset": h["cds_offset"],
+                            "pfam": h["pfam"],
+                            "tier": h["tier"],
+                            "is_self": "yes" if h.get("is_self") else "no",
+                            "is_cocut": "yes" if h.get("is_cocut") else "no",
+                        })
         for t in pool:
             row = {k: t.get(k, "") for k in ALL_COLS
                    if not k.endswith("_screen")}
@@ -575,6 +697,48 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             row["selected"] = "yes" if id(t) in sel_ids else "no"
             all_rows.append(row)
 
+    if bulge_gate:
+        dec_cols = [
+            "locus", "symbol", "protospacer", "pam", "chrom", "guide_start",
+            "guide_end", "strand", "cut_site", "place_rank", "coverage",
+            "bad_mark", "rs2", "deepspcas9", "off_max_cfd_screen",
+            "off_max_cfd_exact", "off_n_le4mm", "off_host_cds",
+            "mit_specificity", "bulge_max_prob", "bulge_max_cds_off",
+            "gate", "reason", "top_bulge_type", "top_bulge_pos",
+            "top_mismatches", "top_cfd_bulge", "top_prob", "top_fold_min",
+            "top_fold_max", "top_host", "top_region", "top_consequence",
+            "top_cds_offset", "top_pfam", "pool_sort_rank", "final_guide_no",
+            "selected",
+        ]
+        with open(out_dir / "bulge_gate_decisions.tsv", "w", newline="",
+                  encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, dec_cols, delimiter="\t")
+            w.writeheader()
+            w.writerows(gate_trail_rows)
+        slot_cols = [
+            "locus", "symbol", "slots_required", "slots_filled",
+            "slots_unfilled", "slots_unfilled_due_to_hold", "n_evaluated",
+            "n_pass", "n_review", "n_hard_exclude", "review_candidates",
+            "selected_guides", "note",
+        ]
+        with open(out_dir / "gate_slot_summary.tsv", "w", newline="",
+                  encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, slot_cols, delimiter="\t")
+            w.writeheader()
+            w.writerows(slot_summary_rows)
+        hit_cols = [
+            "locus", "symbol", "guide_no", "protospacer", "bulge_type",
+            "bulge_pos", "mismatches", "cfd_bulge", "bulge_prob", "fold_min",
+            "fold_max", "off_chrom", "off_guide_start", "off_guide_end",
+            "off_strand", "off_pam", "host_locus", "host_region",
+            "consequence", "cds_offset", "pfam", "tier", "is_self",
+            "is_cocut",
+        ]
+        with open(out_dir / "selected_guide_bulge_top_hits.tsv", "w",
+                  newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, hit_cols, delimiter="\t")
+            w.writeheader()
+            w.writerows(selected_top_hit_rows)
     write_outputs(all_rows, sel_rows, off_rows, sum_rows, out_dir)
     log(f"done: {len(sum_rows)} TFs, {len(sel_rows)} guides, "
         f"{len(off_rows)} off-target rows")
@@ -653,6 +817,16 @@ def main():
                          "(off = v2.10 legacy behaviour)")
     ap.add_argument("--ot-key", default="rs2", choices=["rs2", "deepspcas9"],
                     help="on-target activity model used for ranking")
+    ap.add_argument("--bulge-gate", action="store_true",
+                    help="apply the Stage-1 bulge safety gate before activity "
+                         "ranking (hard_exclude/manual_review held out of "
+                         "automatic selection; see safety_gate.py)")
+    ap.add_argument("--bulge-hard-prob", type=float, default=0.9,
+                    help="provisional hard-exclude bulge_prob threshold")
+    ap.add_argument("--bulge-med-prob", type=float, default=0.5,
+                    help="provisional manual-review bulge_prob threshold")
+    ap.add_argument("--bulge-fold-min", type=float, default=0.8,
+                    help="minimum 5-fold minimum probability for high confidence")
     args = ap.parse_args()
 
     if args.candidates_tsv:
@@ -665,7 +839,11 @@ def main():
         paralogs = load_paralog_map()
     out_dir = Path(args.out_dir) if args.out_dir else OUT_DIR
     run_design(candidates, members, paralogs, out_dir,
-               cov_mode=args.cov_mode, ot_key=args.ot_key)
+               cov_mode=args.cov_mode, ot_key=args.ot_key,
+               bulge_gate=args.bulge_gate,
+               bulge_hard_prob=args.bulge_hard_prob,
+               bulge_med_prob=args.bulge_med_prob,
+               bulge_fold_min=args.bulge_fold_min)
 
 
 if __name__ == "__main__":

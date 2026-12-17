@@ -618,3 +618,104 @@ def test_bulge_scan_planted_sites():
     assert got == expect
     # cfd_bulge continuity column is consistent with the reported
     # alignment (mm=0 -> PAM-only CFD=1.0; shifted alignments score <1)
+
+
+# --------------------------------------------------- safety gate / pareto report
+def test_safety_gate_tiers_and_consequence():
+    from reference import Transcript
+    from safety_gate import classify_hit, hit_consequence
+
+    # self / cocut are never hard-excluded
+    assert classify_hit(0.9999, "CDS", "early_CDS", 0.9999, is_self=True) == "self"
+    assert classify_hit(0.9999, "CDS", "early_CDS", 0.9999, is_cocut=True) == "cocut"
+    # high-confidence + high-consequence CDS hit -> hard_exclude
+    assert classify_hit(0.9998, "CDS", "early_CDS", 0.9995) == "hard_exclude"
+    assert classify_hit(0.95, "CDS", "pfam_domain", 0.90) == "hard_exclude"
+    # late CDS (outside domain) is manual review, not hard-excluded
+    assert classify_hit(0.9998, "CDS", "CDS_other", 0.9995) == "manual_review"
+    # low fold agreement downgrades high prob to manual review
+    assert classify_hit(0.9998, "CDS", "early_CDS", 0.60) == "manual_review"
+    # medium prob CDS -> manual review
+    assert classify_hit(0.75, "CDS", "pfam_domain", 0.70) == "manual_review"
+    # high prob non-CDS -> manual review
+    assert classify_hit(0.99, "intergenic", "intergenic", 0.99) == "manual_review"
+    # below thresholds -> low
+    assert classify_hit(0.40, "CDS", "early_CDS", 0.40) == "low"
+
+    t = Transcript("FAKE.1", "FAKE", "Chr1", "+")
+    t.exons = [(101, 500)]
+    t.cds = [(101, 500)]
+    t.five_utr = []
+    t.three_utr = []
+    t.finalize()
+    by_locus = {"FAKE": [t]}
+    pfam = {"FAKE.1": [("PF00001", 1, 20)]}   # cds offsets 1-60 -> 101-160
+    cons, off, dom = hit_consequence("FAKE", 130, by_locus, pfam)
+    assert (cons, off, dom) == ("pfam_domain", 30, "PF00001")
+    cons, off, dom = hit_consequence("FAKE", 250, by_locus, pfam)
+    assert cons == "early_CDS" and off == 150 and dom == ""
+    cons, off, dom = hit_consequence("FAKE", 450, by_locus, pfam)
+    assert cons == "CDS_other" and off == 350
+    assert hit_consequence("", 130, by_locus, pfam)[0] == "intergenic"
+    assert hit_consequence("FAKE", 600, by_locus, pfam)[0] == "downstream"
+
+
+def test_ensemble_probs_folds_consistent():
+    from crispr_bulge_model import ensemble_probs, ensemble_probs_folds, tokenize_pair
+    tok = tokenize_pair("ACGTACGTACGTACGTACGTNGG", "ACGTACGTACGTACGTACGTAGG")
+    folds = ensemble_probs_folds(tok[None, :])
+    assert folds.shape == (5, 1)
+    assert abs(float(folds.mean()) - float(ensemble_probs(tok[None, :])[0])) < 1e-6
+
+
+def test_pareto_report_metrics():
+    from pareto_report import compute_metrics
+    rows = [
+        {"deepspcas9": "60.0", "off_max_cfd": "0.20", "coverage": "1.0",
+         "cfd_fallback": "no"},
+        {"deepspcas9": "40.0", "off_max_cfd": "0.65", "coverage": "0.5",
+         "cfd_fallback": "yes"},
+    ]
+    cfg = {"guides": rows, "bulge": Path("no_such_bulge.tsv"),
+           "crisot": Path("no_such_crisot.tsv")}
+    m = compute_metrics(cfg)
+    assert m["n_guides"] == 2
+    assert m["deepspcas9_mean"] == 50.0
+    assert m["deepspcas9_min"] == 40.0
+    assert m["off_max_cfd_violations_gt06"] == 1
+    assert m["cfd_fallback_yes"] == 1
+    assert m["full_coverage_slots"] == 1
+    assert m["coverage_mean"] == 0.75
+    assert m["high_risk_bulge_guides"] is None
+    assert m["gate_hard_exclude_candidates"] is None
+
+
+def test_pareto_report_gate_stats(tmp_path):
+    from pareto_report import compute_metrics
+    d = tmp_path
+    with open(d / "bulge_gate_decisions.tsv", "w", encoding="utf-8",
+              newline="") as fh:
+        w = csv.writer(fh, delimiter="\t")
+        w.writerow(["locus", "protospacer", "gate"])
+        w.writerow(["G1", "AAA", "excluded"])
+        w.writerow(["G1", "CCC", "review"])
+        w.writerow(["G1", "GGG", "pass"])
+        w.writerow(["G2", "TTT", "pass"])
+    with open(d / "gate_slot_summary.tsv", "w", encoding="utf-8",
+              newline="") as fh:
+        w = csv.writer(fh, delimiter="\t")
+        w.writerow(["locus", "slots_unfilled_due_to_hold"])
+        w.writerow(["G1", "1"])
+        w.writerow(["G2", "0"])
+    cfg = {"guides": [{"deepspcas9": "50.0", "off_max_cfd": "0.1",
+                       "coverage": "1.0", "cfd_fallback": "no"}],
+           "bulge": Path("no_such_bulge.tsv"),
+           "crisot": Path("no_such_crisot.tsv"),
+           "dir": d}
+    m = compute_metrics(cfg)
+    assert m["gate_hard_exclude_candidates"] == 1
+    assert m["gate_manual_review_candidates"] == 1
+    assert m["gate_pass_candidates"] == 2
+    assert m["gate_unfilled_slots_due_to_hold"] == 1
+
+

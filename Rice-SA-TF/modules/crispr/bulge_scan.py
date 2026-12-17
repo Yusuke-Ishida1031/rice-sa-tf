@@ -40,7 +40,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "modules" / "crispr"))
 
 from cfd import _MM, _PAM, _COMP  # noqa: E402
-from crispr_bulge_model import aligned_strings, ensemble_probs, tokenize_pair  # noqa: E402
+from crispr_bulge_model import (  # noqa: E402
+    aligned_strings, ensemble_probs, ensemble_probs_folds, tokenize_pair,
+)
 from design_targets import GeneIndex, host_region  # noqa: E402
 from off_target import (  # noqa: E402
     _BASE_IDX, _BITS_SEED, OffTargetIndex, _decode,
@@ -216,9 +218,14 @@ def scan_guide(index, locus, guide_no, guide, normal,
                         })
                         tokens.append(tokenize_pair(g_str, t_str))
     if hits:
-        probs = ensemble_probs(np.asarray(tokens, dtype=np.int32))
-        for h, p in zip(hits, probs):
+        folds = ensemble_probs_folds(np.asarray(tokens, dtype=np.int32))
+        probs = folds.mean(axis=0)
+        fmin = folds.min(axis=0)
+        fmax = folds.max(axis=0)
+        for h, p, lo, hi in zip(hits, probs, fmin, fmax):
             h["bulge_prob"] = round(float(p), 4)
+            h["fold_min"] = round(float(lo), 4)
+            h["fold_max"] = round(float(hi), 4)
     # dedup: one row per (bulge_type, chrom, frame start, strand)
     ded = {}
     for h in hits:
@@ -308,7 +315,7 @@ def main():
     cols = ["candidate", "guide_no", "protospacer", "bulge_type", "bulge_pos",
             "off_chrom", "off_guide_start", "off_guide_end", "off_strand",
             "off_pam", "mismatches", "cfd_bulge", "bulge_prob",
-            "host_locus", "host_region"]
+            "fold_min", "fold_max", "host_locus", "host_region"]
     with open(out / "bulge_off_targets.tsv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, cols, delimiter="\t")
         w.writeheader()

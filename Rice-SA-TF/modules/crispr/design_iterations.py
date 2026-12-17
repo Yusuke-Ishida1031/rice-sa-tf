@@ -9,8 +9,11 @@ Iterations (see NOTICE in each opt/ directory):
   iter1  cov_mode="prefer"  ot_key="rs2"          -> opt/v1_isoform_constraint
   iter2  cov_mode="off"     ot_key="deepspcas9"   -> opt/v2_deepspcas9
   final  cov_mode="prefer"  ot_key="deepspcas9"   -> opt/vfinal
+  final2 cov_mode="prefer"  ot_key="deepspcas9" + bulge_gate=True
+         (provisional thresholds 0.9 / 0.5 / fold_min 0.8) -> opt/vfinal2
+         (deferred: do NOT run until the gate rules are approved)
 
-Usage: python modules/crispr/design_iterations.py --iter 1|2|final
+Usage: python modules/crispr/design_iterations.py --iter 1|2|final|final2
 """
 import argparse
 import csv
@@ -33,6 +36,9 @@ ITERATIONS = {
     "1": ("v1_isoform_constraint", dict(cov_mode="prefer", ot_key="rs2")),
     "2": ("v2_deepspcas9", dict(cov_mode="off", ot_key="deepspcas9")),
     "final": ("vfinal", dict(cov_mode="prefer", ot_key="deepspcas9")),
+    "final2": ("vfinal2", dict(
+        cov_mode="prefer", ot_key="deepspcas9", bulge_gate=True,
+        bulge_hard_prob=0.9, bulge_med_prob=0.5, bulge_fold_min=0.8)),
 }
 
 
@@ -138,6 +144,10 @@ def main():
               "handling unchanged (v2.10 legacy)."),
         "final": ("vfinal: cov_mode=prefer + ot_key=deepspcas9 -- combined "
                   "isoform-coverage preference and DeepSpCas9 ranking."),
+        "final2": ("vfinal2: vfinal + Stage-1 bulge safety gate -- "
+                   "hard_exclude/manual_review candidates are held out of "
+                   "automatic selection; only pass candidates are ranked by "
+                   "DeepSpCas9. Thresholds are provisional (0.9/0.5/0.8)."),
     }[args.iter]
     with open(out_dir / "README.txt", "w", encoding="utf-8", newline="\n") as fh:
         fh.write("迭代版本说明 (iteration note)\n")
