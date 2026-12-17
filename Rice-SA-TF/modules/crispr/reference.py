@@ -86,10 +86,20 @@ class Transcript:
         return chain
 
     def spliced_pos_of_cds_offset(self, off):
-        """Map a 1-based CDS offset to (chrom_start, chrom_end)."""
+        """Map a 1-based CDS offset to (chrom_start, chrom_end).
+
+        Strand-aware: on the plus strand CDS offsets increase with genomic
+        coordinate (s + (off-o1)); on the minus strand the transcript 5' end
+        is the higher genomic coordinate, so offset 1 sits at e and offsets
+        decrease with genomic coordinate (e - (off-o1)).  The previous
+        implementation ignored strand and mapped minus-strand CDS offsets to
+        the wrong genomic positions (fixed 2026-12-17).
+        """
         for s, e, o1, o2 in self.cds_chain():
             if o1 <= off <= o2:
-                return s + (off - o1), s + (off - o1)
+                pos = s + (off - o1) if self.strand == "+" \
+                    else e - (off - o1)
+                return pos, pos
         raise ValueError(f"CDS offset {off} out of range for {self.isoform}")
 
     def cds_offset_of_genomic(self, pos):
@@ -208,6 +218,27 @@ def domain_genomic_interval(t: Transcript, acc, p_start, p_end):
     g1 = t.spliced_pos_of_cds_offset(off1)
     g2 = t.spliced_pos_of_cds_offset(off2)
     return min(g1[0], g2[0]), max(g1[0], g2[0])
+
+
+def cds_offsets_in_genomic_interval(t: Transcript, start, end):
+    """1-based inclusive genomic interval [start, end] -> sorted 1-based CDS
+    offsets along the transcript (strand-aware; introns excluded)."""
+    out = []
+    for s, e, o1, o2 in t.cds_chain():
+        ov_s, ov_e = max(s, start), min(e, end)
+        if ov_s > ov_e:
+            continue
+        if t.strand == "+":
+            out.extend(range(o1 + (ov_s - s), o1 + (ov_e - s) + 1))
+        else:
+            out.extend(range(o2 - (ov_e - s), o2 - (ov_s - s) + 1))
+    return sorted(set(out))
+
+
+def cds_offsets_between_cuts(t: Transcript, cut1, cut2):
+    """CDS offsets deleted between two blunt cut positions (cut1, cut2]."""
+    lo, hi = min(cut1, cut2), max(cut1, cut2)
+    return cds_offsets_in_genomic_interval(t, lo + 1, hi)
 
 
 # ------------------------------------------------------------- candidates

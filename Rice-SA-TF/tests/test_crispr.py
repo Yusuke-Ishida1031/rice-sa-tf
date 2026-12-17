@@ -754,6 +754,68 @@ def test_phaseB_vfinal2_outputs():
         assert all(r["status"] != "FAIL" for r in rows)
 
 
+def test_transcript_coordinate_strand_and_cross_exon():
+    """Strand-aware CDS offset <-> genomic mapping, domain intervals, and
+    deletions with two cut points in different exons (plus and minus)."""
+    from reference import (
+        Transcript, cds_offsets_between_cuts, cds_offsets_in_genomic_interval,
+        domain_genomic_interval,
+    )
+
+    def make(strand):
+        t = Transcript(f"T_{strand}.1", f"T_{strand}", "Chr1", strand)
+        t.exons = [(101, 200), (301, 400)]
+        t.cds = [(101, 200), (301, 400)]
+        t.five_utr = []
+        t.three_utr = []
+        t.finalize()
+        return t
+
+    # plus strand: offsets increase with genomic coordinate
+    p = make("+")
+    assert p.cds_offset_of_genomic(101) == 1
+    assert p.cds_offset_of_genomic(200) == 100
+    assert p.cds_offset_of_genomic(301) == 101
+    assert p.cds_offset_of_genomic(400) == 200
+    assert p.spliced_pos_of_cds_offset(1) == (101, 101)
+    assert p.spliced_pos_of_cds_offset(100) == (200, 200)
+    assert p.spliced_pos_of_cds_offset(101) == (301, 301)
+    assert p.spliced_pos_of_cds_offset(200) == (400, 400)
+    # domain aa1-10 -> CDS offsets 1..30 -> genomic 101..130
+    assert domain_genomic_interval(p, "PF", 1, 10) == (101, 130)
+    # domain aa34-66 -> offsets 100..198 crosses the exon junction
+    assert domain_genomic_interval(p, "PF", 34, 66) == (200, 398)
+    # cross-exon deletion between cut1=150 (exon1) and cut2=350 (exon2):
+    # deleted bases 151..200 (offsets 51..100) + 301..350 (offsets 101..150)
+    assert cds_offsets_in_genomic_interval(p, 151, 350) == list(range(51, 151))
+    assert cds_offsets_between_cuts(p, 150, 350) == list(range(51, 151))
+    # pure intron interval contains no CDS offsets
+    assert cds_offsets_in_genomic_interval(p, 201, 300) == []
+
+    # minus strand: transcript 5' end is the higher genomic coordinate
+    m = make("-")
+    assert m.cds_offset_of_genomic(400) == 1
+    assert m.cds_offset_of_genomic(301) == 100
+    assert m.cds_offset_of_genomic(200) == 101
+    assert m.cds_offset_of_genomic(101) == 200
+    assert m.spliced_pos_of_cds_offset(1) == (400, 400)
+    assert m.spliced_pos_of_cds_offset(100) == (301, 301)
+    assert m.spliced_pos_of_cds_offset(101) == (200, 200)
+    assert m.spliced_pos_of_cds_offset(200) == (101, 101)
+    # domain aa1-10 -> offsets 1..30 -> genomic 371..400
+    assert domain_genomic_interval(m, "PF", 1, 10) == (371, 400)
+    # domain aa34-66 -> offsets 100..198 -> 301..103 (spans intron)
+    assert domain_genomic_interval(m, "PF", 34, 66) == (103, 301)
+    # round-trip consistency at domain boundaries
+    for t in (p, m):
+        for off in (1, 30, 100, 101, 150, 198, 200):
+            pos = t.spliced_pos_of_cds_offset(off)[0]
+            assert t.cds_offset_of_genomic(pos) == off
+    # cross-exon deletion on minus gives the same CDS offset set (51..150)
+    assert cds_offsets_between_cuts(m, 150, 350) == list(range(51, 151))
+    assert cds_offsets_in_genomic_interval(m, 201, 300) == []
+
+
 def test_functional_review_outputs():
     base = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_review"
     if not (base / "inframe_deletion_review.tsv").exists():
@@ -778,6 +840,81 @@ def test_functional_review_outputs():
     assert (base / "recipient_genotype_validation_checklist.txt").exists()
     assert (base / "functional_review_summary.txt").exists()
     assert (base / "README.txt").exists()
+
+
+def test_phaseB_vfinal2_revision_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_revision"
+    if not (base / "amplicon_primers.tsv").exists():
+        pytest.skip("Phase B revision outputs not generated")
+    amp = list(csv.DictReader(open(base / "amplicon_primers.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    order = list(csv.DictReader(open(base / "primers_order.tsv",
+                                     encoding="utf-8"), delimiter="\t"))
+    assert len(amp) == 555 and len(order) == 489
+    p3 = [r for r in amp if r["candidate"] == "LOC_Os08g43090"
+          and r["guide_no"] == "2" and r["pair_no"] == "3"]
+    assert len(p3) == 1
+    assert p3[0]["fwd_seq"] == "TTTTATTTTCGAGCTCCCCT"
+    assert p3[0]["rev_seq"] == "AATGTACCTCATCTTACGCT"
+    assert p3[0]["product_bp"] == "1245"
+    # frozen package unchanged
+    frozen = ROOT / "results" / "09_crispr" / "phaseB_vfinal2"
+    famp = list(csv.DictReader(open(frozen / "amplicon_primers.tsv",
+                                    encoding="utf-8"), delimiter="\t"))
+    forder = list(csv.DictReader(open(frozen / "primers_order.tsv",
+                                      encoding="utf-8"), delimiter="\t"))
+    assert len(famp) == 554 and len(forder) == 487
+    audit = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_revision_audit" / \
+        "audit_summary.tsv"
+    if audit.exists():
+        rows = list(csv.DictReader(open(audit, encoding="utf-8"),
+                                   delimiter="\t"))
+        assert all(r["status"] != "FAIL" for r in rows)
+
+
+def test_functional_review_corrected_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseB_vfinal2_review_corrected"
+    if not (base / "pfam_uncovered_review.tsv").exists():
+        pytest.skip("corrected functional review outputs not generated")
+    inf = list(csv.DictReader(open(base / "inframe_deletion_review.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    pf = list(csv.DictReader(open(base / "pfam_uncovered_review.tsv",
+                                  encoding="utf-8"), delimiter="\t"))
+    p5 = list(csv.DictReader(open(base / "pfam5_correction.tsv",
+                                  encoding="utf-8"), delimiter="\t"))
+    assert len(inf) == 15 and len(pf) == 8 and len(p5) == 5
+    assert sum(1 for r in inf if r["cds_frame_preserved"] == "no") == 4
+    assert set(r["candidate"] for r in pf) == {
+        "LOC_Os02g45054", "LOC_Os03g08460", "LOC_Os03g08470",
+        "LOC_Os03g08490", "LOC_Os05g50310", "LOC_Os07g42510",
+        "LOC_Os11g02480", "LOC_Os12g10630"}
+    assert sum(1 for r in pf if r["interpro_affected"] == "yes") == 3
+    assert len(list(csv.DictReader(open(
+        base / "recipient_validation_targets.tsv", encoding="utf-8"),
+        delimiter="\t"))) == 94
+    assert len(list(csv.DictReader(open(
+        base / "recipient_primer_binding_targets.tsv", encoding="utf-8"),
+        delimiter="\t"))) == 1204
+    assert len(list(csv.DictReader(open(
+        base / "recipient_dual_guide_intervals.tsv", encoding="utf-8"),
+        delimiter="\t"))) == 47
+
+
+def test_phaseA_domain_fix_audit_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseA_domain_fix_audit"
+    if not (base / "phaseA_bug_impact_summary.txt").exists():
+        pytest.skip("Phase A domain-fix audit outputs not generated")
+    rec = list(csv.DictReader(open(base / "phaseA_domain_recalculation.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    neg = list(csv.DictReader(open(base / "phaseA_negative_strand_impact.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    diff = list(csv.DictReader(open(base / "phaseA_selection_diff.tsv",
+                                    encoding="utf-8"), delimiter="\t"))
+    assert len(rec) > 0 and len(neg) > 0 and len(diff) == 94
+    assert all(r["strand"] == "-" for r in neg)
+    assert all(r["baseline_version"].startswith("vfinal2") for r in rec)
+    assert any(r["in_domain_changed"] == "yes" for r in rec)
+    assert any(r["place_rank_changed"] == "yes" for r in rec)
 
 
 

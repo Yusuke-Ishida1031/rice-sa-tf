@@ -38,7 +38,7 @@ BASE = ROOT / "results" / "09_crispr"
 VF2 = BASE / "opt" / "vfinal2"
 PHASEB = BASE / "phaseB_vfinal2"
 AUDIT = BASE / "phaseB_vfinal2_audit"
-OUT = BASE / "phaseB_vfinal2_review"
+OUT = BASE / "phaseB_vfinal2_review_corrected"
 
 BASELINE_VERSION = "vfinal2 (commit 971479f)"
 REFERENCE_GENOME = "MSU release 7 on IRGSP-1.0 (Nipponbare)"
@@ -309,6 +309,25 @@ ASSESSMENT = {
         "expressed protein（无 RAP 映射），功能证据弱，但结构域破坏提示可能"
         "影响 bZIP 功能。",
         "需补充表达/功能文献；T0 测序；蛋白/DNA 结合验证。"),
+    "LOC_Os03g08460": (
+        "基于序列/结构域推断",
+        "基因组/CDS 删除 65 bp，mod3=2 → 移码；aa179–200；未覆盖 Pfam AP2 域 "
+        "PF00847（aa120–170），但覆盖 InterPro ERF DNA-binding 域 IPR001471 "
+        "（SM00380 aa121–184 / G3DSA aa120–181）3' 端约 6 aa（约 18 bp）；"
+        "移码 + ERF 域边缘破坏，可能影响 DNA 结合/C 端结构，功能后果需验证。",
+        "需核对 ERF 域边界/C 端保守性与文献；T0 测序确认移码；表型验证。"),
+    "LOC_Os07g42510": (
+        "基于序列/结构域推断",
+        "基因组/CDS 删除 109 bp，mod3=1 → 移码；aa271–307；位于 AP2 域 PF00847"
+        "（aa110–160）下游，未覆盖 AP2/InterPro 域；移码可能影响 C 端结构/"
+        "调控区，功能后果不确定。",
+        "需核对 C 端功能与文献；T0 测序；表型验证。"),
+    "LOC_Os11g02480": (
+        "基于序列/结构域推断",
+        "基因组/CDS 删除 110 bp，mod3=2 → 移码；aa149–185；位于 WRKY 域 "
+        "PF03106（aa44–105）下游，未覆盖 WRKY/InterPro 域；移码可能破坏 C 端"
+        "结构/调控区，功能后果不确定。",
+        "需核对 C 端功能与文献；T0 测序；表型验证。"),
 }
 
 
@@ -514,13 +533,21 @@ def main():
     inframe15 = [c for c, r in pairs.items() if r["frame_shift"] == "no"]
     pfam5 = [c for c, r in pairs.items() if r["domain_disrupted"] == "no"]
     overlap = sorted(set(inframe15) & set(pfam5))
+    # corrected analysis for all 47 genes (strand-aware CDS offsets)
+    analysis = {}
+    for c in pairs:
+        iso = summ[c]["isoform"]
+        analysis[c] = analyze_deletion(
+            by_gene[c], tx[iso], pfam.get(iso, []), interpro.get(iso, []))
+    truly_uncovered = [c for c in sorted(pairs) if not analysis[c]["pfam_ov"]]
+    overlap_inframe_uncovered = sorted(set(inframe15) & set(truly_uncovered))
 
     def row_for(c):
         r = pairs[c]
         gs = by_gene[c]
         iso = summ[c]["isoform"]
         t = tx[iso]
-        d = analyze_deletion(gs, t, pfam.get(iso, []), interpro.get(iso, []))
+        d = analysis[c]
         rapids = sorted(rapmap.get(c, []))
         rapdesc = ""
         if rapids and rapids[0] in rapann:
@@ -574,7 +601,20 @@ def main():
             "verification_needed": verify,
             "in_inframe_15": "yes" if c in inframe15 else "no",
             "in_pfam_uncovered_5": "yes" if c in pfam5 else "no",
-            "overlap_both_lists": "yes" if c in overlap else "no",
+            "truly_pfam_uncovered_corrected": "yes" if not d["pfam_ov"] else "no",
+            "interpro_affected": "yes" if d["ip_ov"] else "no",
+            "original_pfam_uncovered_5": "yes" if c in pfam5 else "no",
+            "correction_note": (
+                "removed from Pfam-uncovered list: corrected Pfam overlap "
+                f"{sum(x['bp'] for x in d['pfam_ov'])}bp (frozen audit said 0; "
+                "minus-strand coordinate bug)"
+                if (c in pfam5 and d["pfam_ov"]) else
+                "remains truly Pfam-uncovered (frozen audit 0bp; corrected 0bp)"
+                if (c in pfam5 and not d["pfam_ov"]) else
+                f"newly identified as truly Pfam-uncovered after strand correction "
+                f"(frozen audit reported {r.get('pfam_overlap_bp', '')}bp)"
+                if (c not in pfam5 and not d["pfam_ov"]) else ""),
+            "overlap_both_lists": "yes" if c in overlap_inframe_uncovered else "no",
             "audit_pfam_overlap_bp": r.get("pfam_overlap_bp", ""),
             "audit_pfam_discrepancy": "yes" if
             ((float(r.get("pfam_overlap_bp", 0) or 0) > 0) != bool(d["pfam_ov"]))
@@ -583,20 +623,22 @@ def main():
         }
 
     inframe_rows = [row_for(c) for c in sorted(inframe15)]
-    pfam_rows = [row_for(c) for c in sorted(pfam5)]
+    pfam_rows = [row_for(c) for c in sorted(truly_uncovered)]
+    pfam5_rows = [row_for(c) for c in sorted(pfam5)]
     write_tsv(OUT / "inframe_deletion_review.tsv",
               list(inframe_rows[0].keys()), inframe_rows)
     write_tsv(OUT / "pfam_uncovered_review.tsv",
               list(pfam_rows[0].keys()), pfam_rows)
+    write_tsv(OUT / "pfam5_correction.tsv",
+              list(pfam5_rows[0].keys()), pfam5_rows)
 
     # corrected all-47 table
     all_rows = []
     for c in sorted(pairs):
         r = pairs[c]
-        gs = by_gene[c]
         iso = summ[c]["isoform"]
         t = tx[iso]
-        d = analyze_deletion(gs, t, pfam.get(iso, []), interpro.get(iso, []))
+        d = analysis[c]
         all_rows.append({
             "baseline_version": BASELINE_VERSION,
             "reference_genome": REFERENCE_GENOME,
@@ -614,6 +656,8 @@ def main():
             "pfam_overlap_bp_audit": r.get("pfam_overlap_bp", ""),
             "pfam_overlap_bp_corrected": sum(x["bp"] for x in d["pfam_ov"]),
             "pfam_overlap_detail_corrected": pfam_ov_str(d["pfam_ov"]),
+            "interpro_overlapping_corrected": ipr_ov_str(d["ip_ov"]),
+            "interpro_affected": "yes" if d["ip_ov"] else "no",
             "pfam_sign_discrepancy_vs_audit": "yes" if
             ((float(r.get("pfam_overlap_bp", 0) or 0) > 0) != bool(d["pfam_ov"]))
             else "no",
@@ -625,6 +669,104 @@ def main():
               list(all_rows[0].keys()), all_rows)
 
     amp_rows = build_amplicon_review(genome)
+
+    # ---- structured recipient validation target tables ----
+    guide_targets = []
+    for g in vf2_guides:
+        gs, ge = int(g["guide_start"]), int(g["guide_end"])
+        chrom = g["chrom"]
+        if g["strand"] == "+":
+            ref23 = genome[chrom][gs - 1:ge + 3]
+        else:
+            ref23 = genome[chrom][gs - 4:ge]
+        guide_targets.append({
+            "baseline_version": BASELINE_VERSION,
+            "reference_genome": REFERENCE_GENOME,
+            "generated_at": NOW,
+            "candidate": g["candidate"], "guide_no": g["guide_no"],
+            "chrom": chrom, "guide_start": gs, "guide_end": ge,
+            "strand": g["strand"], "cut_site": g["cut_site"],
+            "protospacer": g["protospacer"], "pam": g["pam"],
+            "guide_strand_23nt": g["protospacer"] + g["pam"],
+            "ref_plus_strand_target_23nt": ref23,
+            "checks": "SNP/InDel in protospacer(1-20), PAM(1-3), seed(8-20), "
+                      "cut site; classify match/mismatch/PAM loss",
+        })
+    write_tsv(OUT / "recipient_validation_targets.tsv",
+              list(guide_targets[0].keys()), guide_targets)
+
+    rev_amp_path = BASE / "phaseB_vfinal2_revision" / "amplicon_primers.tsv"
+    amp_src = rev_amp_path if rev_amp_path.exists() else PHASEB / "amplicon_primers.tsv"
+    amp_all = read_tsv(amp_src)
+    primer_targets = []
+    sq_done = set()
+    for r in amp_all:
+        chrom = r["chrom"]
+        src = ("revision_addendum"
+               if (r["candidate"] == "LOC_Os08g43090" and r["guide_no"] == "2"
+                   and r["pair_no"] == "3") else "frozen_phaseB_vfinal2")
+        for role, name, seq, pos in (
+                ("fwd", r["fwd_name"], r["fwd_seq"], int(r["fwd_pos"])),
+                ("rev", r["rev_name"], r["rev_seq"], int(r["rev_pos"]))):
+            gplus = genome[chrom][pos - 1:pos - 1 + len(seq)]
+            primer_targets.append({
+                "baseline_version": BASELINE_VERSION,
+                "reference_genome": REFERENCE_GENOME,
+                "generated_at": NOW,
+                "source": src, "candidate": r["candidate"],
+                "guide_no": r["guide_no"], "pair_no": r["pair_no"],
+                "primer_role": role, "primer_name": name,
+                "primer_seq": seq, "chrom": chrom, "genome_pos": pos,
+                "genome_plus_binding_seq": gplus,
+                "checks": "SNP/InDel in primer binding site, especially 3' 1-5 nt",
+            })
+        sq_key = (r["candidate"], r["guide_no"])
+        if sq_key not in sq_done:
+            sq_done.add(sq_key)
+            sseq = r["seq_primer_seq"]
+            spos = int(r["seq_primer_pos"])
+            gplus = genome[chrom][spos - 1:spos - 1 + len(sseq)]
+            primer_targets.append({
+                "baseline_version": BASELINE_VERSION,
+                "reference_genome": REFERENCE_GENOME,
+                "generated_at": NOW,
+                "source": src, "candidate": r["candidate"],
+                "guide_no": r["guide_no"], "pair_no": "shared",
+                "primer_role": "SQ(" + r["seq_primer_dir"] + ")",
+                "primer_name": r["seq_primer_name"],
+                "primer_seq": sseq, "chrom": chrom, "genome_pos": spos,
+                "genome_plus_binding_seq": gplus,
+                "checks": "SNP/InDel in SQ binding site, especially 3' 1-5 nt",
+            })
+    write_tsv(OUT / "recipient_primer_binding_targets.tsv",
+              list(primer_targets[0].keys()), primer_targets)
+
+    interval_rows = []
+    for c in sorted(pairs):
+        r = pairs[c]
+        gs = by_gene[c]
+        t = tx[summ[c]["isoform"]]
+        c1, c2 = int(gs[0]["cut_site"]), int(gs[1]["cut_site"])
+        lo, hi = min(c1, c2), max(c1, c2)
+        seq = genome[gs[0]["chrom"]][lo:hi]
+        interval_rows.append({
+            "baseline_version": BASELINE_VERSION,
+            "reference_genome": REFERENCE_GENOME,
+            "generated_at": NOW,
+            "candidate": c, "symbol": r.get("symbol", ""),
+            "chrom": gs[0]["chrom"], "strand": t.strand,
+            "cut1": c1, "cut2": c2,
+            "interval_start_after_cut1": lo + 1,
+            "interval_end_at_cut2": hi,
+            "interval_len_bp": hi - lo,
+            "interval_sequence_plus_strand": seq,
+            "cds_deleted_bp_corrected": len(analysis[c]["cds_offsets"]),
+            "cds_mod3_corrected": analysis[c]["cds_mod3"],
+            "checks": "compare recipient vs reference interval sequence; "
+                      "recompute deletion length and CDS frame in recipient",
+        })
+    write_tsv(OUT / "recipient_dual_guide_intervals.tsv",
+              list(interval_rows[0].keys()), interval_rows)
 
     # recipient checklist
     checklist = f"""实验材料（转化受体）适配检查清单
@@ -657,15 +799,16 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
    - 逐条核对材料中 PAM 是否为 NGG（或设计时的 PAM 序列）；PAM 内 SNP/InDel
      可能显著影响 Cas9 切割；标记 PAM 破坏/新 PAM 产生。
 3. 引物结合区域 SNP/InDel
-   - 对 Phase B 全部扩增子引物（554 对 = 1108 条 fwd/rev）及 94 条 SQ 引物，
-     在材料基因组中定位其结合区（按参考坐标与引物序列精确/近似匹配），核对
-     结合区序列；重点检查 3' 端 1–5 nt 及长度 20–24 nt 区域内的 SNP/InDel。
+   - 对 Phase B 全部扩增子引物（冻结包 554 对 = 1108 条 fwd/rev；修订增补包
+     新增 LOC_Os08g43090 g2 第 3 对 F3/R3，共 555 对 = 1110 条）及 94 条 SQ
+     引物，在材料基因组中定位其结合区（按参考坐标与引物序列精确/近似匹配），
+     核对结合区序列；重点检查 3' 端 1–5 nt 及长度 20–24 nt 区域内的 SNP/InDel。
    - 注意：cassette_method2 引物用于载体构建（非基因组扩增），不在此项做
      基因组结合检查；但若材料用于 Cas9 载体设计，可单独核对 guide 序列。
 4. 预期扩增子长度和序列
-   - 用材料基因组做电子 PCR（in silico PCR）：核对 554 对引物的产物长度、
-     产物序列、是否包含对应 guide 切点；与参考产物长度/序列比较，记录因
-     SNP/InDel 导致的长度变化或扩增失败风险。
+   - 用材料基因组做电子 PCR（in silico PCR）：核对 555 对引物（含修订新增
+     F3/R3，预期 1245 bp）的产物长度、产物序列、是否包含对应 guide 切点；
+     与参考产物长度/序列比较，记录因 SNP/InDel 导致的长度变化或扩增失败风险。
 5. 双 guide 两个切点之间的序列差异
    - 对 47 个基因提取两条 guide 切点之间区间（参考基因组），在材料中比较该
      区间序列；记录 SNP/InDel、插入/缺失长度变化，并按材料序列重新计算
@@ -684,17 +827,22 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
 - 所有检查需保留：参考版本（MSU r7/IRGSP-1.0）、材料版本/样本 ID、软件与
   参数、参考坐标与材料坐标、判定结论。
 - 未取得材料序列前，以上检查均为“待验证”；不得以 Nipponbare 结果替代。
+- 配套结构化目标表（本目录）: recipient_validation_targets.tsv (94 guide),
+  recipient_primer_binding_targets.tsv (555 对引物 + 94 SQ), 
+  recipient_dual_guide_intervals.tsv (47 区间)。
 
 四、当前已知需特别关注位点（来自本轮审阅）
-- LOC_Os08g43090 g2：仅 2 对扩增子引物；如材料在引物结合区有变异，扩增
-  失败风险更高；优先检查其 F1/F2/R1 与 SQ 结合区。
+- LOC_Os08g43090 g2：冻结包 2 对（F1/F2 共享 R1 且 F1/F2 重叠 5 bp）+ 修订
+  增补包第 3 对独立引物 F3/R3（产物 1245 bp）；优先检查其 F1/F2/F3、R1/R3
+  与共享 SQ 的结合区。
 - 47 个双 guide 区间中 15 个基因组删除长度为 3 的倍数，但其中 4 个在 CDS
   层面为移码（LOC_Os07g48450/07g48820/08g07970/12g02440）；材料中若发生
   额外 InDel，阅读框结论需重新计算。
-- 5 个“Pfam 未覆盖”基因中，LOC_Os05g50310/12g10630 实际覆盖 InterPro
-  同源异形盒域，LOC_Os08g34010 覆盖 PF04770（审计旧值为负链坐标错误），
-  LOC_Os09g24820 有 10 bp 边界重叠；材料变异评估时应按链校正后的结构域
-  坐标核对。
+- 校正后全 47 基因真正无 Pfam 重叠 8 个（02g45054/03g08460/03g08470/
+  03g08490/05g50310/07g42510/11g02480/12g10630）；其中 03g08460 覆盖
+  InterPro ERF DNA-binding 域，05g50310/12g10630 覆盖 InterPro ZF-HD
+  homeobox 域，其余 5 个无 InterPro 域重叠；材料变异评估时应按链校正后的
+  结构域坐标核对。
 """
     (OUT / "recipient_genotype_validation_checklist.txt").write_text(
         checklist, encoding="utf-8")
@@ -725,7 +873,10 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
     lines.append("二、15 个基因组框内删除基因（genomic deletion length mod3 == 0）")
     lines.append("-" * 72)
     lines.append(f"  共 {n_inf} 个；按 CDS 偏移校正后：CDS 层面框内 {n_cds_in} 个，"
-                 f"CDS 层面移码 {n_cds_fs} 个。")
+                 f"CDS 层面移码 {n_cds_fs} 个"
+                 + (": " + "; ".join(r["candidate"] for r in inframe_rows
+                                     if r["cds_frame_preserved"] == "no")
+                    if n_cds_fs else "") + "。")
     for r in inframe_rows:
         lines.append(
             f"  {r['candidate']} {r['symbol']}: 基因组删除 {r['genomic_deletion_len_bp']}bp"
@@ -737,20 +888,30 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
             f"证据={r['evidence_level']}")
         lines.append(f"    影响: {r['possible_functional_impact']}")
     lines.append("")
-    lines.append("三、5 个未覆盖 Pfam 域基因（按审计列表）")
+    lines.append("三、Pfam 未覆盖校正：真正无 Pfam 重叠的 8 个基因（与 InterPro 分开统计）")
     lines.append("-" * 72)
-    lines.append("  审计列表: " + "; ".join(sorted(pfam5)))
-    lines.append("  与 15 个框内删除基因重叠: " + "; ".join(overlap))
-    lines.append("  按链/CDS 偏移校正后的实际 Pfam 重叠：")
+    lines.append("  原始审计 5 个列表: " + "; ".join(sorted(pfam5)))
+    lines.append("  校正后真正无 Pfam 重叠 8 个: " + "; ".join(truly_uncovered))
+    lines.append("  与 15 个框内删除基因重叠（校正后 8 列表）: "
+                 + "; ".join(overlap_inframe_uncovered))
+    lines.append("  原始 5 个列表校正: 08g34010 实际覆盖 PF04770 106bp、09g24820 "
+                 "覆盖 10bp（均移出未覆盖列表）；02g45054/05g50310/12g10630 维持 "
+                 "0bp；新增 03g08460/03g08470/03g08490/07g42510/11g02480 共 5 个"
+                 "（审计旧值因负链 bug 误报有重叠）。")
+    lines.append("  8 个真正无 Pfam 重叠基因中，有 InterPro 域重叠的: "
+                 + "; ".join(r["candidate"] for r in pfam_rows
+                             if r["interpro_affected"] == "yes")
+                 + f"（共 {sum(1 for r in pfam_rows if r['interpro_affected'] == 'yes')} 个）；"
+                 "无 Pfam 且无 InterPro 域重叠的: "
+                 + "; ".join(r["candidate"] for r in pfam_rows
+                             if r["interpro_affected"] == "no"))
     for r in pfam_rows:
         lines.append(
-            f"  {r['candidate']} {r['symbol']}: Pfam={r['pfam_overlap_detail']}"
-            f"(审计旧值 {r['audit_pfam_overlap_bp']}bp; 校正 {r['pfam_overlap_bp_corrected']}bp); "
-            f"InterPro={r['interpro_overlapping']}; 证据={r['evidence_level']}")
+            f"  {r['candidate']} {r['symbol']}: 基因组删除 {r['genomic_deletion_len_bp']}bp; "
+            f"CDS 删除 {r['cds_deleted_bp']}bp (mod3={r['cds_mod3']}); "
+            f"Pfam={r['pfam_overlap_detail']}; InterPro={r['interpro_overlapping']}; "
+            f"证据={r['evidence_level']}")
         lines.append(f"    影响: {r['possible_functional_impact']}")
-    lines.append("  额外发现（校正后全 47 基因中真正无 Pfam 重叠者）: "
-                 + "; ".join(r["candidate"] for r in all_rows
-                             if r["truly_pfam_uncovered_corrected"] == "yes"))
     lines.append("")
     lines.append("四、LOC_Os08g43090 g2 扩增子引物专项复核")
     lines.append("-" * 72)
@@ -779,7 +940,9 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
                      f"oligo_ok={r['fwd_oligo_ok']}/{r['rev_oligo_ok']}; "
                      f"max_homopoly F/R={r['fwd_max_homopoly']}/{r['rev_max_homopoly']}; "
                      f"dimer={r['dimer_3end_3end_max']}/{r['dimer_3end_internal_max']}")
-        lines.append("    该候选仅作为人工评估建议；未修改任何正式 Phase B 文件。")
+        lines.append("    该候选已按批准写入独立 Phase B revision/addendum "
+                     "(results/09_crispr/phaseB_vfinal2_revision/)；冻结包 "
+                     "phaseB_vfinal2/ 未修改。")
     else:
         lines.append("  扩大搜索窗口后未找到与现有引物不重叠且满足全部质量约束的"
                      "第三对候选；保留两对并记录原因。")
@@ -789,32 +952,35 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
     lines.append("五、实验材料适配检查")
     lines.append("-" * 72)
     lines.append("  当前无受体材料序列；检查清单见 recipient_genotype_validation_checklist.txt。")
-    lines.append("  覆盖：94 guide 靶位点 SNP/InDel、PAM 完整性、引物结合区变异、"
-                 "扩增子长度/序列、双 guide 切点间序列差异、影响结合/扩增的变异。")
+    lines.append("  覆盖：94 guide 靶位点 SNP/InDel、PAM 完整性、554 对（冻结）/"
+                 "555 对（修订）扩增子引物结合区、94 SQ、47 个双 guide 删除区间、"
+                 "影响结合/扩增的变异。")
     lines.append("")
     lines.append("六、尚未解决的问题与需要人工决策的设计问题")
     lines.append("-" * 72)
-    lines.append("  1) domain_genomic_interval 对负链基因的坐标换算未考虑链方向："
-                 "导致 pair_deletion_analysis.tsv 的 Pfam 重叠列在 7 个基因上与"
-                 "按 CDS 偏移校正的结果符号不一致（LOC_Os03g08460/03g08470/03g08490/"
-                 "07g42510/08g34010/09g24820/11g02480）；本审阅已用 CDS 偏移校正并"
-                 "保留在 pair_deletion_cds_review_all47.tsv；未修改冻结文件。该函数"
-                 "也用于 Phase A 的 in_domain/place_rank，负链基因域内标注可能受"
-                 "影响，需人工决定是否修正并重跑（本轮不自动处理）。")
+    lines.append("  1) 负链坐标 bug 已修复：reference.py spliced_pos_of_cds_offset 现按"
+                 "链方向换算（正链 s+(off-o1)，负链 e-(off-o1)）；domain_genomic_interval"
+                 " 与新增 cds_offsets_in_genomic_interval / cds_offsets_between_cuts 均已"
+                 "通过正链/负链/跨外显子/跨内含子单元测试。冻结审计 pair_deletion_analysis.tsv"
+                 " 旧值保留未改；校正结果见本目录；Phase A 影响另见 "
+                 "results/09_crispr/phaseA_domain_fix_audit/（本轮不覆盖 vfinal2）。")
     lines.append("  2) 15 个“基因组框内删除”基因中 4 个（LOC_Os07g48450、"
                  "LOC_Os07g48820、LOC_Os08g07970、LOC_Os12g02440）在 CDS 层面"
                  "为移码（基因组区间跨内含子，CDS 实际删除长度 mod3≠0）；不应"
                  "按框内删除处理。")
-    lines.append("  3) LOC_Os08g43090 g2 仅 2 对扩增子引物（共享 R、F 重叠 5 bp）；"
-                 "flank=1500 存在满足质量约束的第三对独立候选，但需人工批准后才"
-                 "能修改正式文件。")
-    lines.append("  4) 5 个“Pfam 未覆盖”基因中，08g34010 实际覆盖 PF04770 106bp、"
-                 "09g24820 覆盖 10bp；05g50310/12g10630 覆盖 InterPro ZF-HD "
-                 "homeobox 域；仅 02g45054 无已知结构域重叠。审计旧列表受负链"
-                 "坐标 bug 影响；本报告已校正并标注。")
-    lines.append("  5) 15 个框内删除基因与 5 个 Pfam 未覆盖基因有 3 个重叠"
-                 "（LOC_Os02g45054、LOC_Os09g24820、LOC_Os12g10630），合并去重"
-                 "后共 17 个基因；统计时不应重复计数。")
+    lines.append("  3) LOC_Os08g43090 g2 第三对独立引物 F3/R3 已写入独立 revision "
+                 "addendum（phaseB_vfinal2_revision/）；冻结包 phaseB_vfinal2/ 保留"
+                 "原 2 对未修改；是否将 revision 正式替代冻结包需人工确认。")
+    lines.append("  4) 校正后真正无 Pfam 重叠 8 个（02g45054/03g08460/03g08470/"
+                 "03g08490/05g50310/07g42510/11g02480/12g10630）；其中 03g08460 "
+                 "有 InterPro ERF DNA-binding 域重叠，05g50310/12g10630 有 "
+                 "InterPro ZF-HD homeobox 域重叠，其余 5 个无 InterPro 域重叠；"
+                 "原始 5 个校正见 pfam5_correction.tsv。")
+    lines.append(f"  5) 15 个框内删除基因与校正后 8 个真正 Pfam 未覆盖基因有 "
+                 f"{len(overlap_inframe_uncovered)} 个重叠（"
+                 + "; ".join(overlap_inframe_uncovered)
+                 + f"），合并去重后共 {len(set(inframe15) | set(truly_uncovered))} "
+                 "个基因；统计时不应重复计数。")
     lines.append("  6) 无实验材料（受体）序列：参考-材料一致性、guide/PAM/引物"
                  "结合区变异均待验证；不得默认 Nipponbare 与受体一致。")
     lines.append("  7) 所有功能影响判断均为注释/序列推断，不是实验验证；框内删除"
@@ -822,37 +988,43 @@ Phase B: results/09_crispr/phaseB_vfinal2 (frozen, commit 4524051)
     (OUT / "functional_review_summary.txt").write_text(
         "\n".join(lines) + "\n", encoding="utf-8")
 
-    readme = f"""vfinal2 Phase B 功能效果审阅目录
+    readme = f"""vfinal2 Phase B 功能效果审阅目录（校正版）
 ==================================
 基准版本: {BASELINE_VERSION}
 Phase B 冻结包: results/09_crispr/phaseB_vfinal2 (commit 4524051)
+Phase B 修订包: results/09_crispr/phaseB_vfinal2_revision (addendum, 未替代冻结包)
 参考基因组: {REFERENCE_GENOME}
 生成时间: {NOW}
 生成脚本: modules/crispr/functional_review.py
 
 文件清单:
-- inframe_deletion_review.tsv        15 个基因组框内删除基因逐基因审阅
-- pfam_uncovered_review.tsv          5 个审计列表 Pfam 未覆盖基因审阅
+- inframe_deletion_review.tsv        15 个基因组框内删除基因逐基因审阅（含 CDS 校正）
+- pfam_uncovered_review.tsv          8 个真正无 Pfam 重叠基因审阅（InterPro 分开列）
+- pfam5_correction.tsv               原始 5 个 Pfam 未覆盖基因校正明细
 - pair_deletion_cds_review_all47.tsv 全 47 基因按 CDS 偏移/链方向校正的删除与
-                                     Pfam 重叠分析（含与审计旧值差异标记）
-- LOC_Os08g43090_amplicon_review.tsv 现有 2 对 + 扩大窗口候选引物复核
+                                     Pfam/InterPro 分析（含与审计旧值差异标记）
+- LOC_Os08g43090_amplicon_review.tsv 现有 2 对 + 扩展候选（pair3 已入 revision）
 - recipient_genotype_validation_checklist.txt 受体材料适配检查清单
+- recipient_validation_targets.tsv   94 条 guide 靶位点参考序列与检查项
+- recipient_primer_binding_targets.tsv 555 对引物 + 94 SQ 结合区目标（1204 行）
+- recipient_dual_guide_intervals.tsv 47 个双 guide 删除区间参考序列
 - functional_review_summary.txt      功能审阅汇总（含证据等级、重叠标记、
                                      未解决问题与人工决策项）
 - README.txt                         本文件
 
 重要边界:
-- 本目录为审阅准备报告，不修改任何 guide、引物、载体或 Phase B 冻结文件。
+- 本目录为审阅准备报告，不修改任何 guide、引物、载体或冻结 Phase B/vfinal2 文件。
 - 所有功能判断基于注释/序列/结构域推断，不是实验验证；框内删除不等于
   功能保留或失活；预测结果不是实验验证结果。
 - 无受体材料序列；参考基因组-材料一致性 = 待验证，未默认一致。
-- 审计旧文件 pair_deletion_analysis.tsv 的 Pfam 重叠列对负链基因存在坐标
-  换算 bug；本目录已按 CDS 偏移校正并保留旧值对照，但未修改冻结文件。
+- reference.py 负链坐标 bug 已修复；本目录使用修复后的 CDS/protein 坐标。
+- 冻结提交 72e56ca 中的 phaseB_vfinal2_review/ 保持原样，本目录为校正版。
 """
     (OUT / "README.txt").write_text(readme, encoding="utf-8")
     print(f"[functional_review] outputs -> {OUT}")
     print(f"[functional_review] inframe={len(inframe_rows)} "
-          f"pfam_uncovered={len(pfam_rows)} overlap={len(overlap)} "
+          f"truly_pfam_uncovered={len(pfam_rows)} "
+          f"overlap={len(overlap_inframe_uncovered)} "
           f"all47={len(all_rows)} amp_rows={len(amp_rows)}")
 
 

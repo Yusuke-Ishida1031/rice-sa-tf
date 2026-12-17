@@ -118,10 +118,10 @@ def main():
     ap.add_argument("--flank", type=int, default=1000)
     args = ap.parse_args()
 
-    phaseb = Path(args.phaseb_dir)
-    guides_dir = Path(args.guides_dir)
-    vfinal_dir = Path(args.vfinal_dir)
-    audit_dir = Path(args.audit_dir)
+    phaseb = Path(args.phaseb_dir).resolve()
+    guides_dir = Path(args.guides_dir).resolve()
+    vfinal_dir = Path(args.vfinal_dir).resolve()
+    audit_dir = Path(args.audit_dir).resolve()
     audit_dir.mkdir(parents=True, exist_ok=True)
 
     vf2_guides = read_tsv(guides_dir / "guides_selected.tsv")
@@ -356,16 +356,29 @@ def main():
             hits = by_cn.get((r["candidate"], nm), [])
             if len(hits) != 1 or hits[0]["seq"] != sq:
                 fails.append((f"{r['candidate']} {nm}", "cassette primer missing/mismatch in order"))
-    for r in amp:
-        if r["pair_no"] == "1":
-            for nm, sq in ((r["fwd_name"], r["fwd_seq"]),
-                           (r["rev_name"], r["rev_seq"])):
-                hits = [x for x in by_cn.get((r["candidate"], nm), [])
-                        if x["group"] == "amplicon_t0"]
-                if len(hits) != 1 or hits[0]["seq"] != sq:
-                    fails.append((f"{r['candidate']} {nm}", "amplicon_t0 primer missing/mismatch"))
+    extra_ordered_pairs = 0
     for k, rows in amp_by_guide.items():
         rows.sort(key=lambda x: int(x["pair_no"]))
+        r1 = rows[0]
+        for nm, sq in ((r1["fwd_name"], r1["fwd_seq"]),
+                       (r1["rev_name"], r1["rev_seq"])):
+            hits = [x for x in by_cn.get((k[0], nm), [])
+                    if x["group"] == "amplicon_t0"]
+            if len(hits) != 1 or hits[0]["seq"] != sq:
+                fails.append((f"{k[0]} {nm}", "pair-1 amplicon_t0 primer missing/mismatch"))
+        # optional extra ordered pairs (e.g. approved revision addendum):
+        # if either primer appears in amplicon_t0, both must be present and match.
+        for r in rows[1:]:
+            hits_f = [x for x in by_cn.get((k[0], r["fwd_name"]), [])
+                      if x["group"] == "amplicon_t0"]
+            hits_r = [x for x in by_cn.get((k[0], r["rev_name"]), [])
+                      if x["group"] == "amplicon_t0"]
+            if hits_f or hits_r:
+                extra_ordered_pairs += 1
+                if len(hits_f) != 1 or hits_f[0]["seq"] != r["fwd_seq"]:
+                    fails.append((f"{k[0]} {r['fwd_name']}", "extra ordered pair fwd missing/mismatch"))
+                if len(hits_r) != 1 or hits_r[0]["seq"] != r["rev_seq"]:
+                    fails.append((f"{k[0]} {r['rev_name']}", "extra ordered pair rev missing/mismatch"))
         r0 = rows[0]
         nm, sq = r0["seq_primer_name"], r0["seq_primer_seq"]
         hits = [x for x in by_cn.get((k[0], nm), [])
@@ -374,7 +387,7 @@ def main():
             fails.append((f"{k[0]} g{k[1]} {nm}", "amplicon_seq primer missing/mismatch"))
     exp_groups = {
         "cassette_method2": 2 * len(plan),
-        "amplicon_t0": 2 * len(vf2_guides),
+        "amplicon_t0": 2 * len(vf2_guides) + 2 * extra_ordered_pairs,
         "amplicon_seq": len(vf2_guides),
     }
     got_groups = Counter(r["group"] for r in non_univ)
