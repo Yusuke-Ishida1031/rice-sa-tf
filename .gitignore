@@ -6,6 +6,9 @@ Rice-SA-TF/config/ncbi.env
 # modules/crispr/convert_deepspcas9_onnx.py 自行转换）
 Rice-SA-TF/modules/crispr/data/deepspcas9.onnx
 
+# 外部工具克隆（CRISOT 等，各有其自身许可，不入库）
+work/
+
 # Python 缓存
 __pycache__/
 *.pyc

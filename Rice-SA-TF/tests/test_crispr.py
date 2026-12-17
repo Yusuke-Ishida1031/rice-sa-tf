@@ -452,3 +452,60 @@ def test_other_family_high_assoc_outputs_consistent():
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
+
+
+# ------------------------------------------------- iteration 3: CRISOT
+def test_crisot_anchors_and_v3_outputs():
+    """Iteration 3 (#3 aggregation upgrade): CRISOT-Score/Spec.
+
+    Requires the official clone (work/crisot/CRISOT, github.com/bm2-lab/CRISOT;
+    CC BY-NC 2.0 -- parameter pkl not redistributed). Anchors from the
+    official README/example outputs must reproduce exactly."""
+    from crisot_score import (DEFAULT_CRISOT_DIR, OPT, load_crisot,
+                              ANCHOR_ON_EQ_OFF, ANCHOR_PAIR2)
+    if not (Path(DEFAULT_CRISOT_DIR) / "crisot_modules.py").exists():
+        pytest.skip("CRISOT clone absent (git clone bm2-lab/CRISOT to "
+                    "work/crisot/CRISOT; external, not in repo)")
+    c = load_crisot(DEFAULT_CRISOT_DIR)  # runs the 3-anchor self-check
+    assert abs(float(c.single_score_("GAGTCCGAGCAGAAGAAGAANGG",
+                                     "GAGTCCGAGCAGAAGAAGAANGG"))
+               - ANCHOR_ON_EQ_OFF) < 1e-12
+    assert abs(float(c.single_score_("GAGTCCGAGCAGAAGAAGAANGG",
+                                     "GAGTCCGAGGAGAAGACGAAGGG"))
+               - ANCHOR_PAIR2) < 1e-12
+
+    out = OPT
+    if not (out / "crisot_guide_spec.tsv").exists():
+        pytest.skip("v3 outputs not generated yet (run crisot_score.py)")
+    guides = list(csv.DictReader(open(out / "crisot_guide_spec.tsv",
+                                      encoding="utf-8"), delimiter="\t"))
+    scored = list(csv.DictReader(open(out / "crisot_offtarget_scores.tsv",
+                                      encoding="utf-8"), delimiter="\t"))
+    cmp = list(csv.DictReader(open(out / "comparison_vs_mit.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    assert len(guides) == 94 and len(cmp) == 94
+    assert sum(int(r["n_off_ngg"]) for r in guides) == len(scored) == 1503
+    assert all(int(r["n_off_ngg"]) <= int(r["n_off_total"]) <= 30
+               for r in guides)
+    assert all(0.0 < float(r["crisot_spec"]) <= 1.0 for r in guides)
+    assert all(float(r["crisot_poff"]) >= 0.0 for r in guides)
+    gm = {(r["candidate"], r["guide_no"]): r["crisot_spec"] for r in guides}
+    cm = {(r["candidate"], r["guide_no"]): r["crisot_spec"] for r in cmp}
+    assert gm == cm
+    # scored rows must be exactly the NGG off-target rows of the source tables
+    import gzip
+    g23 = {(r["candidate"], r["guide_no"]): r["protospacer"] + r["pam"]
+           for r in guides}
+    src = []
+    for p in (ROOT / "results" / "09_crispr" / "off_targets_selected.tsv.gz",
+              ROOT / "results" / "09_crispr" / "other_family_high_assoc"
+              / "phaseA" / "off_targets_selected.tsv.gz"):
+        with gzip.open(p, "rt", encoding="utf-8") as fh:
+            src.extend(csv.DictReader(fh, delimiter="\t"))
+    expect = {(r["candidate"], r["protospacer"] + r["pam"], r["off_chrom"],
+               r["off_guide_start"], r["off_protospacer"] + r["off_pam"])
+              for r in src if r["off_pam"].endswith("GG")}
+    got = {(r["candidate"], g23[(r["candidate"], r["guide_no"])],
+            r["off_chrom"], r["off_guide_start"], r["off_23nt"])
+           for r in scored}
+    assert got == expect
