@@ -537,6 +537,75 @@ def check_primers(rep, guides_map, plan_path, order_path, amp_path, label,
                         afail.append((f"{cand} g{gno}", "SQ(R) sequence/position invalid"))
     rep.check(label + "-AMP1", "AMP", f"{label} amplicon primers genome/product/SQ",
               len(amp), afail)
+    if is_cok and amp:
+        cfail = []
+        for (cand, gno), rows in by_guide_amp.items():
+            if len(rows) != 6:
+                cfail.append((f"{cand} g{gno}", f"expected 6 pairs, got {len(rows)}"))
+            if sorted(int(r["pair_no"]) for r in rows) != list(range(1, len(rows) + 1)):
+                cfail.append((f"{cand} g{gno}", "pair_no not 1..n"))
+            pairs = {(r["fwd_seq"], r["rev_seq"]) for r in rows}
+            if len(pairs) != len(rows):
+                cfail.append((f"{cand} g{gno}", "duplicate primer pair"))
+        seen = defaultdict(list)
+        for r in non_univ:
+            seen[r["seq"]].append(r["name"])
+        dups = [v for v in seen.values() if len(v) > 1]
+        if dups:
+            cfail.append(("order", f"duplicate oligo sequences: {dups[:3]}"))
+        rep.check(label + "-AMP2", "AMP",
+                  f"{label} 6 distinct pairs per guide + unique ordered oligos",
+                  len(amp), cfail)
+        qc_path = amp_path.parent / "genotyping_qc.tsv"
+        if qc_path.exists():
+            qc = read_tsv(qc_path)
+            qfail = []
+            qmap = {(r["candidate"], r["guide_no"], r["pair_no"]): r for r in qc}
+            for r in amp:
+                q = qmap.get((r["candidate"], r["guide_no"], r["pair_no"]))
+                if q is None:
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}", "QC row missing"))
+                    continue
+                if q["fwd_seq"] != r["fwd_seq"] or q["rev_seq"] != r["rev_seq"]:
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}", "QC seq mismatch"))
+                for side in ("fwd", "rev"):
+                    try:
+                        tmm = int(q[side + "_partner_tmm"])
+                        pmm = int(q[side + "_partner_3p_mm"])
+                        copies = int(q[side + "_genome_copies"])
+                    except (ValueError, KeyError):
+                        qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}", "QC parse error"))
+                        continue
+                    if not (pmm >= 1 and (tmm >= 3 or (tmm >= 2 and pmm >= 2))):
+                        qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                      f"weak partner discrimination {tmm}/{pmm}"))
+                    if copies != 1:
+                        qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                      f"genome copies {copies} != 1"))
+            for (cand, gno), rows in by_guide_amp.items():
+                sqrows = [q for q in qc if q["candidate"] == cand
+                          and q["guide_no"] == gno and q["pair_no"] == "SQ"]
+                if len(sqrows) != 1:
+                    qfail.append((f"{cand} g{gno}", f"SQ QC rows {len(sqrows)} != 1"))
+                    continue
+                q = sqrows[0]
+                r0 = rows[0]
+                if q["fwd_seq"] != r0["seq_primer_seq"]:
+                    qfail.append((f"{cand} g{gno}", "SQ QC seq mismatch"))
+                try:
+                    tmm = int(q["fwd_partner_tmm"])
+                    pmm = int(q["fwd_partner_3p_mm"])
+                    copies = int(q["fwd_genome_copies"])
+                except ValueError:
+                    qfail.append((f"{cand} g{gno}", "SQ QC parse error"))
+                    continue
+                if not (pmm >= 1 and (tmm >= 3 or (tmm >= 2 and pmm >= 2))):
+                    qfail.append((f"{cand} g{gno}", f"SQ weak partner discrimination {tmm}/{pmm}"))
+                if copies != 1:
+                    qfail.append((f"{cand} g{gno}", f"SQ genome copies {copies} != 1"))
+            rep.check(label + "-AMP3", "AMP",
+                      f"{label} genotyping QC (3' partner mismatch, genome single-copy)",
+                      len(qc), qfail)
     return amp
 
 

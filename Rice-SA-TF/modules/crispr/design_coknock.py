@@ -122,113 +122,161 @@ def _vector_digest(protospacers):
     return "MluI", f"vector digest: MluI; {check}"
 
 
-def _design_amplicons_for_guides(guide_rows, flanks=(600, 800, 1000, 1200, 1500),
-                                 n_pairs=6):
-    """Design T0 genotyping amplicons for any selected guide.
+def _design_amplicons_for_guides(guide_rows, n_pairs=6):
+    """Iteration 5 deep genotyping design.
 
-    Iteration 3: primers are excluded if their oligo sequence occurs exactly
-    in the partner gene window (+-5 kb around its exons), so the near-identical
-    pair LOC_Os12g02440 / LOC_Os11g02520 can be genotyped locus-specifically.
-    The flank expands (600->800->1000->1200->1500 bp) until 6 specific pairs
-    are found; the internal Sanger primer uses the same specificity filter.
+    - 3'-end partner-specificity (multiple mismatches, disrupted 3' anchor);
+    - whole-genome exact single-copy requirement for every primer;
+    - six distinct primer pairs per guide via min-cost matching;
+    - internal Sanger primer jointly chosen and contained in all amplicons.
     """
+    import json
     from reference import load_locus_transcripts
+    from genotyping_opt import (
+        batch_genome_exact_counts, build_seed_index,
+        collect_guide_candidates, design_guide_from_candidates,
+    )
     tx_all = load_transcripts()
     by_locus = load_locus_transcripts(tx_all)
     chroms = sorted({t.chrom for t in tx_all.values()})
     genome = load_genome(chroms)
     partner_windows = {}
+    partner_sidx = {}
     for pair in PAIRS:
         for i, gene in enumerate(pair["genes"]):
             other = pair["genes"][1 - i]
             isos = by_locus.get(other, [])
             if not isos:
-                partner_windows[gene] = []
+                partner_windows[gene] = ""
+                partner_sidx[gene] = {}
                 continue
             lo = min(e[0] for t in isos for e in t.exons) - 5000
             hi = max(e[1] for t in isos for e in t.exons) + 5000
             chrom = isos[0].chrom
-            partner_windows[gene] = [genome[chrom][max(0, lo - 1):hi]]
-    amp_by_guide = {}
-    used_by_gene = {}
+            w = genome[chrom][max(0, lo - 1):hi]
+            partner_windows[gene] = w
+            partner_sidx[gene] = build_seed_index(w)
+    gene_to_vid = {}
+    for pair in PAIRS:
+        for gene in pair["genes"]:
+            gene_to_vid[gene] = pair["vector_id"]
+
+    ctxs = {}
+    all_oligos = set()
     for r in guide_rows:
+        gene = r["candidate"]
+        ctx = collect_guide_candidates(
+            r, genome, partner_windows[gene], partner_sidx[gene],
+            flank=3000, max_per_dir=50)
+        ctxs[(gene, r["guide_no"])] = ctx
+        for d in ("F", "R"):
+            for c in ctx["cands"][d]:
+                all_oligos.add(c["seq"])
+            for c in ctx["sq_cands"][d]:
+                all_oligos.add(c["seq"])
+    cache_path = ROOT / "work" / "genotyping_unique_cache.json"
+    gcache = {}
+    if cache_path.exists():
+        gcache = json.loads(cache_path.read_text(encoding="utf-8"))
+    gcache = batch_genome_exact_counts(all_oligos, n_workers=12, cache=gcache)
+    cache_path.write_text(json.dumps(gcache), encoding="utf-8")
+
+    amp_by_guide = {}
+    qc_rows = []
+    used_global = set()
+    order_used = set()
+    ordered = sorted(guide_rows,
+                     key=lambda x: (x["candidate"], int(x["guide_no"])))
+    for r in ordered:
+        gene = r["candidate"]
+        gno = r["guide_no"]
         chrom = r["chrom"]
         gs, ge = int(r["guide_start"]), int(r["guide_end"])
-        excl = partner_windows.get(r["candidate"], [])
-        avoid = used_by_gene.setdefault(r["candidate"], set())
-        best = None
-        for flank in flanks:
-            start = max(0, gs - 1 - flank)
-            seq = genome[chrom][start: ge + flank]
-            off = start
-            t_lo, t_hi = gs - off, ge - off
-            pairs = design_amplicon(
-                seq,
-                (max(1, t_lo - flank), max(1, t_lo - 120)),
-                (min(len(seq), t_hi + 120), min(len(seq), t_hi + flank)),
-                n_pairs=n_pairs, exclude_windows=excl,
-            )
-            if best is None or len(pairs) > len(best[0]):
-                best = (pairs, seq, off, t_lo, t_hi, flank)
-            if len(pairs) >= n_pairs:
+        ctx = ctxs[(gene, gno)]
+        res = design_guide_from_candidates(
+            r, ctx, gcache, n_pairs=n_pairs, avoid_seqs=used_global)
+        if len(res["pairs"]) < n_pairs or res["sq"] is None:
+            res2 = design_guide_from_candidates(
+                r, ctx, gcache, n_pairs=n_pairs, avoid_seqs=None)
+            if (len(res2["pairs"]) > len(res["pairs"])
+                    or (res2["sq"] is not None and res["sq"] is None)):
+                res = res2
+        pairs = res["pairs"]
+        sq = res["sq"]
+        # Put a pair whose two primers are not already in the synthesis order
+        # first, so the ordered pair-1 primers are always unique.
+        for idx, p in enumerate(pairs):
+            if p["fwd_seq"] not in order_used and p["rev_seq"] not in order_used:
+                if idx:
+                    pairs = [p] + pairs[:idx] + pairs[idx + 1:]
                 break
-        pairs, seq, off, t_lo, t_hi, _flank = best
-        sq = None
-        if pairs:
-            min_left = max(p["fwd_pos"] for p in pairs)
-            max_right = min(p["rev_pos"] + p["rev_len"] - 1 for p in pairs)
-            for lo, hi in ((100, 300), (60, 500), (30, 700)):
-                sq = design_seq_primer(
-                    seq, t_lo, t_hi, r["strand"],
-                    lo=lo, hi=hi, min_left=min_left, max_right=max_right,
-                    exclude_windows=excl, avoid_seqs=avoid,
-                )
-                if sq:
-                    break
-            if sq is None:
-                sq = design_seq_primer(
-                    seq, t_lo, t_hi, r["strand"],
-                    min_left=min_left, max_right=max_right,
-                    exclude_windows=excl,
-                )
-            if sq is None:
-                sq = design_seq_primer(
-                    seq, t_lo, t_hi, r["strand"],
-                    min_left=min_left, max_right=max_right,
-                )
+        off = ctx["off"]
         rows = []
         for i, p in enumerate(pairs, 1):
             if sq is None:
-                sq_i = {"dir": "F", "pos": p["fwd_pos"], "len": p["fwd_len"],
+                sq_i = {"dir": "F", "pos": off + p["fwd_pos"],
                         "seq": p["fwd_seq"], "tm": p["fwd_tm"]}
-                sq_name = f"{r['candidate']}-{r['guide_no']}F{i}"
+                sq_name = f"{gene}-{gno}F{i}"
             else:
                 sq_i = sq
-                sq_name = f"{r['candidate']}-{r['guide_no']}SQ"
+                sq_name = f"{gene}-{gno}SQ"
             rows.append({
-                "candidate": r["candidate"], "symbol": r["symbol"],
-                "guide_no": r["guide_no"], "chrom": chrom,
+                "candidate": gene, "symbol": r["symbol"],
+                "guide_no": gno, "chrom": chrom,
                 "guide_start": gs, "guide_end": ge, "strand": r["strand"],
                 "pair_no": str(i),
-                "fwd_name": f"{r['candidate']}-{r['guide_no']}F{i}",
+                "fwd_name": f"{gene}-{gno}F{i}",
                 "fwd_seq": p["fwd_seq"], "fwd_pos": off + p["fwd_pos"],
                 "fwd_tm": p["fwd_tm"],
-                "rev_name": f"{r['candidate']}-{r['guide_no']}R{i}",
+                "rev_name": f"{gene}-{gno}R{i}",
                 "rev_seq": p["rev_seq"], "rev_pos": off + p["rev_pos"],
                 "rev_tm": p["rev_tm"], "product_bp": str(p["product_bp"]),
                 "seq_primer_name": sq_name,
                 "seq_primer_dir": sq_i["dir"],
                 "seq_primer_seq": sq_i["seq"],
-                "seq_primer_pos": off + sq_i["pos"],
+                "seq_primer_pos": sq_i["pos"],
                 "seq_primer_tm": sq_i["tm"],
             })
-        amp_by_guide[(r["candidate"], r["guide_no"])] = rows
+            qc_rows.append({
+                "vector_id": gene_to_vid.get(gene, ""),
+                "candidate": gene, "guide_no": gno, "pair_no": str(i),
+                "fwd_name": f"{gene}-{gno}F{i}",
+                "fwd_seq": p["fwd_seq"],
+                "fwd_partner_tmm": p["fwd_partner_tmm"],
+                "fwd_partner_3p_mm": p["fwd_partner_pmm"],
+                "fwd_genome_copies": gcache.get(p["fwd_seq"], ""),
+                "rev_name": f"{gene}-{gno}R{i}",
+                "rev_seq": p["rev_seq"],
+                "rev_partner_tmm": p["rev_partner_tmm"],
+                "rev_partner_3p_mm": p["rev_partner_pmm"],
+                "rev_genome_copies": gcache.get(p["rev_seq"], ""),
+                "product_bp": p["product_bp"],
+                "fwd_tm": p["fwd_tm"], "rev_tm": p["rev_tm"],
+            })
+        if sq is not None:
+            qc_rows.append({
+                "vector_id": gene_to_vid.get(gene, ""),
+                "candidate": gene, "guide_no": gno, "pair_no": "SQ",
+                "fwd_name": f"{gene}-{gno}SQ", "fwd_seq": sq["seq"],
+                "fwd_partner_tmm": sq["partner_tmm"],
+                "fwd_partner_3p_mm": sq["partner_pmm"],
+                "fwd_genome_copies": gcache.get(sq["seq"], ""),
+                "rev_name": "", "rev_seq": "",
+                "rev_partner_tmm": "", "rev_partner_3p_mm": "",
+                "rev_genome_copies": "", "product_bp": "",
+                "fwd_tm": sq["tm"], "rev_tm": "",
+            })
+        amp_by_guide[(gene, gno)] = rows
         for p in pairs:
-            avoid.add(p["fwd_seq"])
-            avoid.add(p["rev_seq"])
+            used_global.add(p["fwd_seq"])
+            used_global.add(p["rev_seq"])
+        if pairs:
+            order_used.add(pairs[0]["fwd_seq"])
+            order_used.add(pairs[0]["rev_seq"])
         if sq:
-            avoid.add(sq["seq"])
-    return amp_by_guide
+            used_global.add(sq["seq"])
+            order_used.add(sq["seq"])
+    return amp_by_guide, qc_rows
 
 
 def main():
@@ -248,8 +296,14 @@ def main():
         rows.sort(key=lambda r: int(r["guide_no"]))
 
     pair_genes = {g for pair in PAIRS for g in pair["genes"]}
-    amp_by_guide = _design_amplicons_for_guides(
+    amp_by_guide, qc_rows = _design_amplicons_for_guides(
         [r for r in sel if r["candidate"] in pair_genes])
+    if qc_rows:
+        with open(out_dir / "genotyping_qc.tsv", "w", newline="",
+                  encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, list(qc_rows[0].keys()), delimiter="\t")
+            w.writeheader()
+            w.writerows(qc_rows)
 
     with open(OUT_DIR / "primers_order.tsv", encoding="utf-8") as fh:
         order_all = list(csv.DictReader(fh, delimiter="\t"))
@@ -380,11 +434,12 @@ def main():
             "vector_id": vid, "vector_name": vector_name,
             "genes": ";".join(_short(g) for g in genes),
             "note": pair.get("note", "") + (
-                " | Iter2: joint guide re-selection under exact CFD<=0.6 gate; "
-                "domain priority; start-base/Tm-aware cassette order. "
-                "Iter3: adaptive-flank (600->800->1000->1200->1500 bp) "
-                "locus-specific genotyping primers (partner-window excluded) "
-                "and specific internal Sanger primers."
+                " | Iter5 deep optimisation: vector-level union off-target risk "
+                "(CDS-weighted, no double counting), coverage=1.0 and RS2>=0.40 "
+                "filters, Tm-aware cassette assignment; genotyping primers "
+                "require 3'-end partner discrimination + whole-genome single-copy "
+                "uniqueness, 6 distinct pairs per guide (min-cost matching) and "
+                "a jointly selected specific Sanger primer."
                 if opt_guides.exists() else ""),
             "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),
