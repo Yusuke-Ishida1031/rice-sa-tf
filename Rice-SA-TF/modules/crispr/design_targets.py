@@ -109,6 +109,7 @@ SUM_COLS = [
     "candidate", "family", "symbol", "isoform", "n_isoforms", "domain",
     "domain_span", "n_targets", "n_filtered", "n_searched", "n_selected",
     "guides", "off_max_cfd", "paralog_offtarget_risk", "cfd_fallback",
+    "cov_mode", "cov_relaxed", "ot_key",
     "annotation", "cocut_partners", "off_max_cfd_nocut",
 ]
 
@@ -216,12 +217,38 @@ def annotate_off_rows(t_sel, off_sites, gene_ix, by_locus, cand_set, fam_off,
     return rows
 
 
-def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
+def selection_sort_key(t, cov_mode="off", ot_key="rs2"):
+    """Deterministic selection order for the candidate guide pool.
+
+    cov_mode:
+      "off"    legacy order (v2.10 baseline, byte-compatible ranking);
+      "prefer" within the same placement tier, guides cutting the CDS of
+               every annotated isoform (coverage == 1.0) rank before partial
+               ones -- soft isoform-coverage preference;
+      "strict" handled in the selection loop (first pass restricted to
+               coverage == 1.0 candidates), the sort key is unchanged.
+    ot_key: which on-target activity column drives the ranking
+      ("rs2" = Rule Set 2 legacy; "deepspcas9" = DeepSpCas9, iteration 2).
+    """
+    ot = t.get(ot_key, "")
+    ot_val = -(ot if ot != "" else -1.0)
+    cov_tier = 0
+    if cov_mode == "prefer" and float(t["coverage"]) != 1.0:
+        cov_tier = 1
+    return (t["place_rank"], cov_tier, ot_val, len(t["bad_mark"]),
+            t["off_max_cfd"], t["off_sum_cfd"], abs(t["gc_pct"] - 60.0),
+            t["cut_site"])
+
+
+def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
+               cov_mode="off", ot_key="rs2"):
     """Phase A core: design guides for an explicit candidate set.
 
     candidates: [(locus, family, symbol)]; members: locus -> dict with
     isoform_used / pfam_domain / domain_start / domain_end keys;
     paralogs: locus -> [(homolog_locus, class, identity)].
+    cov_mode / ot_key: see selection_sort_key (defaults reproduce the
+    v2.10 baseline behaviour exactly).
     """
     log("loading candidates / annotations")
     tx_all = load_transcripts()
@@ -330,6 +357,13 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
                 v = rs2_score(t["protospacer"], up, t["pam"], dn)
                 if v is not None:
                     t["rs2"] = round(v, 6)
+            # iteration-2 on-target model (same 30mer context: 4nt upstream +
+            # protospacer + PAM + 3nt downstream). Lazy import so the legacy
+            # path never touches the deep-learning dependency.
+            if ot_key == "deepspcas9" and up is not None:
+                from on_target_deep import deepspcas9_score
+                t["deepspcas9"] = deepspcas9_score(
+                    up + t["protospacer"] + t["pam"] + dn)
             scored.append(t)
 
         log(f"{locus} {symbol or ''}: {len(targets)} targets, "
@@ -362,11 +396,8 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
         # documented priority: domain-breaking > RS2 activity > fewer bad
         # marks > lower off-target risk (max CFD) > lower CFD load > closest
         # to ideal GC (final tiebreak)
-        pool.sort(key=lambda t: (t["place_rank"],
-                                 -(t["rs2"] if t["rs2"] != "" else -1.0),
-                                 len(t["bad_mark"]), t["off_max_cfd"],
-                                 t["off_sum_cfd"], abs(t["gc_pct"] - 60.0),
-                                 t["cut_site"]))
+        pool.sort(key=lambda t: selection_sort_key(t, cov_mode=cov_mode,
+                                                   ot_key=ot_key))
 
         selected, cfd_fallback = [], "no"
 
@@ -426,22 +457,36 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
             return t
 
         for cap in (OFF_MAX_SELECT, OFF_MAX_FALLBACK):
+            # cov_mode="strict": first pass only considers candidates whose
+            # cut site lands in the CDS of every annotated isoform; if fewer
+            # than N_SELECT survive the gates, the pass is retried without
+            # the restriction (fallback is annotated via cov_relaxed).
+            passes = [(True, False), (False, False)] if cov_mode == "strict" \
+                else [(False, False)]
             selected = []
-            for t in pool:
-                if t["off_max_cfd"] > cap:
-                    continue          # screen > cap implies exact > cap
-                if any(abs(t["cut_site"] - s["cut_site"]) < MIN_CUT_SPACING
-                       for s in selected):
-                    continue
-                exact_verify(t)
-                m = t["off_max_cfd_exact"]
-                if m is None or m > cap:
-                    continue
-                selected.append(t)
-                if len(selected) >= N_SELECT:
+            cov_relaxed = ""
+            for restrict_cov, _unused in passes:
+                selected = []
+                for t in pool:
+                    if restrict_cov and float(t["coverage"]) != 1.0:
+                        continue
+                    if t["off_max_cfd"] > cap:
+                        continue          # screen > cap implies exact > cap
+                    if any(abs(t["cut_site"] - s["cut_site"]) < MIN_CUT_SPACING
+                           for s in selected):
+                        continue
+                    exact_verify(t)
+                    m = t["off_max_cfd_exact"]
+                    if m is None or m > cap:
+                        continue
+                    selected.append(t)
+                    if len(selected) >= N_SELECT:
+                        break
+                if len(selected) == N_SELECT:
                     break
-            if len(selected) == N_SELECT:
-                break
+            if cov_mode == "strict" and selected and \
+                    any(float(s["coverage"]) != 1.0 for s in selected):
+                cov_relaxed = "yes"
         if selected and max(s["off_max_cfd_exact"] for s in selected
                             if s["off_max_cfd_exact"] is not None) > OFF_MAX_SELECT:
             cfd_fallback = "yes"
@@ -496,6 +541,8 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
             "off_max_cfd": max((s["off_max_cfd_exact"] for s in selected), default=""),
             "paralog_offtarget_risk": sel_paralog_risk,
             "cfd_fallback": cfd_fallback,
+            "cov_mode": cov_mode, "cov_relaxed": cov_relaxed or "no",
+            "ot_key": ot_key,
             "annotation": brief.get(locus, ""),
             "cocut_partners": ";".join(f"{p}:{n}" for p, n in partner_counts),
             "off_max_cfd_nocut": max(
@@ -587,6 +634,11 @@ def main():
                          "(same columns as homologs_per_TF.tsv)")
     ap.add_argument("--out-dir", default="",
                     help="optional output directory (default results/09_crispr)")
+    ap.add_argument("--cov-mode", default="off", choices=["off", "prefer", "strict"],
+                    help="isoform-coverage handling in guide selection "
+                         "(off = v2.10 legacy behaviour)")
+    ap.add_argument("--ot-key", default="rs2", choices=["rs2", "deepspcas9"],
+                    help="on-target activity model used for ranking")
     args = ap.parse_args()
 
     if args.candidates_tsv:
@@ -598,7 +650,8 @@ def main():
         members = load_phenotype_members()
         paralogs = load_paralog_map()
     out_dir = Path(args.out_dir) if args.out_dir else OUT_DIR
-    run_design(candidates, members, paralogs, out_dir)
+    run_design(candidates, members, paralogs, out_dir,
+               cov_mode=args.cov_mode, ot_key=args.ot_key)
 
 
 if __name__ == "__main__":

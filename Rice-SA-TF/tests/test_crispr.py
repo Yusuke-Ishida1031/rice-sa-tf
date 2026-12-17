@@ -35,6 +35,45 @@ from on_target import (                        # noqa: E402
     rs2_score, rs2_score_30mer, mit_hit_score, mit_guide_score, MIT_W,
     _tm_staluc, featurize, N_FEAT,
 )
+from design_targets import selection_sort_key  # noqa: E402
+
+
+# ------------------------------------------------- iteration ranking keys
+def _t(place, cov, rs2, off, cut=0, bad="", gc=60.0, off_sum=None):
+    return {"place_rank": place, "coverage": cov, "rs2": rs2,
+            "deepspcas9": rs2, "off_max_cfd": off,
+            "off_sum_cfd": off_sum if off_sum is not None else off,
+            "bad_mark": bad, "gc_pct": gc, "cut_site": cut}
+
+
+def test_selection_sort_key_legacy():
+    """cov_mode=off reproduces the v2.10 lexicographic order exactly:
+    coverage is NOT a key, on-target score dominates within a tier."""
+    partial_better = _t(0, 0.33, 0.9, 0.1)
+    full_worse = _t(0, 1.0, 0.7, 0.3)
+    assert selection_sort_key(partial_better, "off") < \
+        selection_sort_key(full_worse, "off")   # rs2 dominates, coverage ignored
+    # same tier, same on-target: fewer off-targets win
+    lo_off = _t(0, 1.0, 0.7, 0.1)
+    hi_off = _t(0, 1.0, 0.7, 0.3)
+    assert selection_sort_key(lo_off, "off") < selection_sort_key(hi_off, "off")
+    # identical tuples for off/prefer when coverage is full
+    full = _t(0, 1.0, 0.7, 0.3)
+    assert selection_sort_key(full, "off") == selection_sort_key(full, "prefer")
+
+
+def test_selection_sort_key_cov_prefer():
+    """cov_mode=prefer ranks full-isoform-coverage guides first within a tier
+    even when the partial one has a better on-target score."""
+    partial_better = _t(0, 0.67, 0.9, 0.1)
+    full_worse = _t(0, 1.0, 0.5, 0.4)
+    assert selection_sort_key(full_worse, "prefer") < \
+        selection_sort_key(partial_better, "prefer")
+    # coverage never overrides placement tier
+    early_partial = _t(1, 1.0, 0.9, 0.1)
+    domain_partial = _t(0, 0.5, 0.5, 0.5)
+    assert selection_sort_key(domain_partial, "prefer") < \
+        selection_sort_key(early_partial, "prefer")
 
 
 # ------------------------------------------------------------------- RS2
