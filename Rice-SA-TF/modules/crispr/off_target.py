@@ -124,10 +124,10 @@ class OffTargetIndex:
 
     def _pack(self, arr, pos, ci, minus):
         seeds = self._seed_codes(arr, pos, minus)
-        m = 1 if minus else 0
-        ordinal = ((np.full(len(pos), ci, dtype=np.uint64) << 1) | m) << _BITS_POS
+        m = np.uint64(1 if minus else 0)
+        ordinal = ((np.full(len(pos), ci, dtype=np.uint64) << np.uint64(1)) | m) << np.uint64(_BITS_POS)
         ordinal |= pos.astype(np.uint64)
-        return (seeds << _BITS_SEED) | ordinal
+        return (seeds << np.uint64(_BITS_SEED)) | ordinal
 
     # ------------------------------------------------------------- query
     def search(self, guide, max_mismatches=4, max_results=50):
@@ -146,19 +146,21 @@ class OffTargetIndex:
         variants = np.unique(np.fromiter(
             (c for c in _iter_seed_variants(seed)), dtype=np.uint64))
         cand_blocks = []
+        shift = np.uint64(_BITS_SEED)
+        one = np.uint64(1)
         for v in variants:
-            lo = np.searchsorted(self.index, v << _BITS_SEED, side="left")
-            hi = np.searchsorted(self.index, (v + 1) << _BITS_SEED, side="left")
+            lo = np.searchsorted(self.index, v << shift, side="left")
+            hi = np.searchsorted(self.index, (v + one) << shift, side="left")
             if hi > lo:
                 cand_blocks.append(self.index[lo:hi])
         if not cand_blocks:
             return []
-        low_mask = (1 << _BITS_SEED) - 1
+        low_mask = np.uint64((1 << _BITS_SEED) - 1)
         ordinals = np.unique(np.concatenate(cand_blocks) & low_mask)
         # decode candidates (vectorized where possible)
-        ci_arr = (ordinals >> _BITS_CHR).astype(np.int64)
-        minus_arr = ((ordinals >> _BIT_MINUS) & 1).astype(bool)
-        pos_arr = (ordinals & _MASK_POS).astype(np.int64)
+        ci_arr = (ordinals >> np.uint64(_BITS_CHR)).astype(np.int64)
+        minus_arr = ((ordinals >> np.uint64(_BIT_MINUS)) & one).astype(bool)
+        pos_arr = (ordinals & np.uint64(_MASK_POS)).astype(np.int64)
         g = np.array([_BASE_IDX[c] for c in guide], dtype=np.uint8)
         mmw, pamw = _cfd_tables()
         rows_20 = np.arange(20)

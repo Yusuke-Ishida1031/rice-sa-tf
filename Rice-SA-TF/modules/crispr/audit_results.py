@@ -821,6 +821,105 @@ def check_exact(rep, genome, all_guides, summ, gene_ix, by_locus, label):
               len(all_guides), fails)
 
 
+def _check_suite_pro_qc(rep, suite_dir, label):
+    """Extra Pro QC checks: 6 distinct pairs/guide, 0 duplicate ordered oligos,
+    and genotyping QC thresholds (cut margin >= 80, genome copies == 1, paralog specificity)."""
+    order_path = suite_dir / "primers_order.tsv"
+    amp_path = suite_dir / "amplicon_primers.tsv"
+    if order_path.exists() and amp_path.exists():
+        order = read_tsv(order_path)
+        amp = read_tsv(amp_path)
+        fails = []
+        non_u = [r for r in order if r["candidate"] != ""]
+        seq_cnt = Counter(r["seq"] for r in non_u)
+        for s, n in seq_cnt.items():
+            if n > 1:
+                fails.append((s[:16], f"duplicate ordered oligo count={n}"))
+        by_g = defaultdict(list)
+        for r in amp:
+            by_g[(r["candidate"], r["guide_no"])].append(r)
+        for (c, gno), rows in by_g.items():
+            if len(rows) != 6:
+                fails.append((f"{c} g{gno}", f"pair count {len(rows)} != 6"))
+            if len({(r["fwd_seq"], r["rev_seq"]) for r in rows}) != len(rows):
+                fails.append((f"{c} g{gno}", "duplicate F/R pair"))
+        rep.check(label + "-AMP2", "AMP", f"{label} 6 distinct pairs/guide & 0 dup ordered oligos",
+                  len(by_g) + len(non_u), fails)
+    gqc_path = suite_dir / "genotyping_qc.tsv"
+    if gqc_path.exists():
+        gqc = read_tsv(gqc_path)
+        fails = []
+        for r in gqc:
+            gid = f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}"
+            if int(r["fwd_genome_copies"]) != 1 or int(r["rev_genome_copies"]) != 1:
+                fails.append((gid, "non-unique genome copy"))
+            if r.get("sq_mode", "shared_SQ") == "shared_SQ" and int(r["sq_genome_copies"]) != 1:
+                fails.append((gid, "SQ non-unique genome copy"))
+            if int(r["sq_dist_to_target"]) < 65 or int(r["sq_dist_to_target"]) > 700:
+                fails.append((gid, f"SQ dist {r['sq_dist_to_target']} outside Sanger [65,700]"))
+            if int(r["cut_margin_fwd"]) < 80 or int(r["cut_margin_rev"]) < 80:
+                fails.append((gid, "cut margin < 80 bp"))
+            if int(r["fwd_paralog_pmm"]) < 1 or int(r["rev_paralog_pmm"]) < 1:
+                fails.append((gid, "paralog 3' mismatch < 1"))
+        rep.check(label + "-AMP3", "AMP", f"{label} genotyping Pro QC (genome-unique, paralog-3', margin>=80)",
+                  len(gqc), fails)
+
+
+def _check_pro_assembled_vectors(rep):
+    """Independently re-parse all assembled circular .gb plasmids & verify digests/overhangs/seq."""
+    pro_dir = BASE / "pro_design"
+    vec_dir = pro_dir / "vectors"
+    if not vec_dir.exists():
+        return
+    try:
+        from Bio import SeqIO
+        from vector_assembler_zeng2018 import (
+            BACKBONE_PLASMIDS, PLASMID_DIR, _find_circular_sites, _find_all,
+            _digest_circular,
+        )
+        from constants import DIAG_SITES, PRIMER_SP_L1, PRIMER_SP_R
+    except Exception as e:
+        rep.info("PRO-VEC", "VEC", "Pro assembled vectors", f"import skipped: {e}")
+        return
+
+    dig_rows = read_tsv(pro_dir / "digest_plan.tsv") if (pro_dir / "digest_plan.tsv").exists() else []
+    gb_fails = []
+    for r in dig_rows:
+        gbp = vec_dir / r["gb_file"]
+        if not gbp.exists():
+            gb_fails.append((r["gb_file"], "missing .gb"))
+            continue
+        rec = SeqIO.read(str(gbp), "genbank")
+        seq = str(rec.seq).upper()
+        if len(seq) != int(r["length_bp"]):
+            gb_fails.append((r["gb_file"], f"len {len(seq)} != {r['length_bp']}"))
+        bsai = len(_find_circular_sites(seq, "GGTCTC")) + len(_find_circular_sites(seq, "GAGACC"))
+        if bsai != 0:
+            gb_fails.append((r["gb_file"], f"remaining BsaI sites={bsai}"))
+        if len(_find_all(seq, PRIMER_SP_L1)) != 1 or len(_find_all(seq, revcomp(PRIMER_SP_R))) != 1:
+            gb_fails.append((r["gb_file"], "SP-L1/SP-R binding count != 1"))
+        if ";".join(map(str, _digest_circular(seq, "GGCGCGCC"))) != r["asci_frags_bp"]:
+            gb_fails.append((r["gb_file"], "AscI digest mismatch"))
+        if ";".join(map(str, _digest_circular(seq, DIAG_SITES["MluI"]))) != r["mlui_frags_bp"]:
+            gb_fails.append((r["gb_file"], "MluI digest mismatch"))
+    rep.check("PRO-VEC1", "VEC", "36 assembled circular .gb plasmids (len, 0 BsaI, SP-L1/R, AscI/MluI)",
+              len(dig_rows), gb_fails)
+
+    if (pro_dir / "overhang_audit.tsv").exists():
+        ov = read_tsv(pro_dir / "overhang_audit.tsv")
+        ov_fails = [(r["vector_id"], "Potapov overhang audit failed")
+                    for r in ov if r["potapov_audit"] != "PASS"]
+        rep.check("PRO-VEC2", "VEC", "Potapov 2018 Golden Gate 4-nt overhang orthogonality",
+                  len(ov), ov_fails)
+
+    if (pro_dir / "sequencing_plan.tsv").exists():
+        sp = read_tsv(pro_dir / "sequencing_plan.tsv")
+        sp_fails = [(f"{r['vector_id']}#{r['cassette_no']}", f"read_dist={r['read_dist_bp']}")
+                    for r in sp if r["readable_le800bp"] != "PASS"]
+        rep.check("PRO-VEC3", "VEC", "Zeng 2018 Sanger sequencing plan (all cassettes <=800 bp)",
+                  len(sp), sp_fails)
+
+
 # -------------------------------------------------------------------- main
 GENOME = None
 BY_LOCUS = None
@@ -896,16 +995,55 @@ def main():
     check_base_plan_digest_note(rep, base_plan)
 
     if (COK / "vector_plan.tsv").exists():
-        check_primers(rep, gno_map, COK / "vector_plan.tsv", COK / "primers_order.tsv",
-                      COK / "amplicon_primers.tsv", "coknock", is_cok=True)
+        cok_gmap = gno_map
+        if (COK / "guides_selected.tsv").exists():
+            cok_guides = read_tsv(COK / "guides_selected.tsv")
+            _guide_checks(rep, genome, tx_all, by_locus, cok_guides, base_sum,
+                          set(base_sum), "COK")
+            if (COK / "off_targets_selected.tsv.gz").exists():
+                check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, cok_guides,
+                                     read_gz_tsv(COK / "off_targets_selected.tsv.gz"),
+                                     base_sum, base_hom, set(base_sum), "COK")
+            cok_gmap = {(g["candidate"], g["guide_no"]): g for g in cok_guides}
+        cok_amp = check_primers(rep, cok_gmap, COK / "vector_plan.tsv", COK / "primers_order.tsv",
+                                COK / "amplicon_primers.tsv", "coknock", is_cok=True)
+        check_cross_reactivity(rep, cok_amp, base_hom, "coknock")
+        _check_suite_pro_qc(rep, COK, "coknock")
+
     if (HA / "vector_plan.tsv").exists():
-        check_primers(rep, gno_map, HA / "vector_plan.tsv", HA / "primers_order.tsv",
-                      HA / "amplicon_primers.tsv", "high_assoc")
+        ha_gmap = gno_map
+        if (HA / "guides_selected.tsv").exists():
+            ha_guides = read_tsv(HA / "guides_selected.tsv")
+            _guide_checks(rep, genome, tx_all, by_locus, ha_guides, base_sum,
+                          set(base_sum), "HA")
+            if (HA / "off_targets_selected.tsv.gz").exists():
+                check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, ha_guides,
+                                     read_gz_tsv(HA / "off_targets_selected.tsv.gz"),
+                                     base_sum, base_hom, set(base_sum), "HA")
+            ha_gmap = {(g["candidate"], g["guide_no"]): g for g in ha_guides}
+        ha_amp = check_primers(rep, ha_gmap, HA / "vector_plan.tsv", HA / "primers_order.tsv",
+                               HA / "amplicon_primers.tsv", "high_assoc")
+        check_cross_reactivity(rep, ha_amp, base_hom, "high_assoc")
+        _check_suite_pro_qc(rep, HA, "high_assoc")
+
     if (OTHER / "vector_plan.tsv").exists():
-        check_primers(rep, gno_map, OTHER / "vector_plan.tsv", OTHER / "primers_order.tsv",
-                      OTHER / "amplicon_primers.tsv", "other_family")
-        other_amp = read_tsv(OTHER / "amplicon_primers.tsv")
+        oth_gmap = gno_map
+        if (OTHER / "guides_selected.tsv").exists():
+            oth_opt_guides = read_tsv(OTHER / "guides_selected.tsv")
+            _guide_checks(rep, genome, tx_all, by_locus, oth_opt_guides, other_sum,
+                          set(other_sum), "OTHER-OPT")
+            if (OTHER / "off_targets_selected.tsv.gz").exists():
+                check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, oth_opt_guides,
+                                     read_gz_tsv(OTHER / "off_targets_selected.tsv.gz"),
+                                     other_sum, other_hom, set(other_sum), "OTHER-OPT")
+            oth_gmap = {(g["candidate"], g["guide_no"]): g for g in oth_opt_guides}
+        other_amp = check_primers(rep, oth_gmap, OTHER / "vector_plan.tsv", OTHER / "primers_order.tsv",
+                                  OTHER / "amplicon_primers.tsv", "other_family")
         check_cross_reactivity(rep, other_amp, other_hom, "other_family")
+        _check_suite_pro_qc(rep, OTHER, "other_family")
+
+    # ---- PRO ASSEMBLED VECTORS -------------------------------------------
+    _check_pro_assembled_vectors(rep)
 
     # ---- VEC / HOM -------------------------------------------------------
     check_vectors(rep)
@@ -915,6 +1053,12 @@ def main():
     # ---- optional EXACT --------------------------------------------------
     if args.exact:
         check_exact(rep, genome, all_guides, all_sum, gene_ix, by_locus, "ALL")
+        opt_all = []
+        for sdir in (COK, HA, OTHER):
+            if (sdir / "guides_selected.tsv").exists():
+                opt_all.extend(read_tsv(sdir / "guides_selected.tsv"))
+        if opt_all:
+            check_exact(rep, genome, opt_all, all_sum, gene_ix, by_locus, "PRO-OPT")
 
     # ---- write reports ---------------------------------------------------
     with open(AUDIT_DIR / "audit_summary.tsv", "w", newline="", encoding="utf-8") as fh:
