@@ -4,7 +4,8 @@
 对每个共敲基因对（每基因 2 条已选 guide、共 4 条）输出一套 pYLCRISPR/Cas9
 四盒串联载体的构建方案：
 
-- 启动子按 PROMOTER_CYCLE 轮换：盒 1-4 = OsU6a / OsU6c / OsU3 / OsU6b（四盒互不相同）；
+- 启动子按位置固定：盒 1-4 = OsU6a / OsU6c / OsU3 / OsU6b；穷举 4! 盒序，
+  依次优化起始碱基匹配、双基因相邻块、相对原始顺序的位移和确定性平局；
 - 金门第二 PCR 配对（Zeng 2018 表 3，n=4）：B-R/2、2/3、3/4、4/B-L；
 - Method 2 重叠 PCR 一扩引物（gR-T# / U#-T#，规则同 design_primers.py）；
 - T0 判型扩增/测序引物由 optimize_coknock.py 按最终 guide 逐位点重建；
@@ -15,7 +16,8 @@
 - vector_plan.tsv        2 载体 × 4 盒 = 8 行
 - primers_order.tsv      两载体合成寡核苷酸订单（表达盒/判型/测序 + 17 条通用引物）
 - amplicon_primers.tsv   4 基因的 T0 判型引物子集（阶段 B 原表过滤）
-- vector_summary.tsv     载体级汇总（启动子、金门配对、酶切、脱靶/共切、关联靶标数）
+- vector_summary.tsv     载体级汇总（布局、启动子、金门配对、酶切、脱靶/共切）
+- layout_candidates.tsv  每载体全部 24 种盒序及目标函数审计
 
 用法：
 python modules/crispr/optimize_coknock.py
@@ -24,6 +26,7 @@ python modules/crispr/design_coknock.py
 import csv
 import gzip
 import sys
+from itertools import permutations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +43,7 @@ from reference import OUT_DIR  # noqa: E402
 OUT_SUBDIR = "coknock_4cassette"
 
 # 双基因同时敲除的基因对（每基因 2 条 guide、一载体 4 盒）。
-# 基因顺序 = 盒顺序：基因 1 的 g1/g2 占盒 1/2，基因 2 的 g1/g2 占盒 3/4。
+# 初始顺序仅作为布局优化的位移基准，最终盒序由 24 种排列的目标函数决定。
 PAIRS = [
     {
         "vector_id": "COK01",
@@ -79,10 +82,18 @@ AMP_COLS = [
 ]
 SUMMARY_COLS = [
     "vector_id", "vector_name", "genes", "note", "selection_algorithm",
-    "n_cassettes", "cassette_order", "promoters", "gg_pairs",
-    "digest_enzyme", "digest_note", "min_rs2", "mean_rs2",
+    "layout_algorithm", "n_layout_candidates", "n_start_base_matches",
+    "n_start_base_mismatches", "n_cassettes", "cassette_order", "promoters",
+    "gg_pairs", "digest_enzyme", "digest_note", "min_rs2", "mean_rs2",
     "max_off_cfd", "max_off_cfd_nocut", "sum_off_cfd_nocut",
     "n_cocut_sites", "cocut_detail", "top20_target_counts",
+]
+LAYOUT_ALGORITHM = "r2_exhaustive_4perm_start_base_gene_block_displacement"
+LAYOUT_COLS = [
+    "vector_id", "candidate_no", "layout_rank", "selected", "layout_algorithm",
+    "source_index_order", "cassette_order", "promoters", "start_base_rules",
+    "n_start_base_matches", "n_start_base_mismatches", "gene_blocks_adjacent",
+    "total_displacement",
 ]
 
 
@@ -150,6 +161,65 @@ def _t0_note(cassettes, amp_by_guide):
     return " T0 pair-1 primer sequences are distinct between the partner genes."
 
 
+def _adjacent_gene_blocks(cassettes):
+    """True when every gene occurs in exactly one contiguous cassette block."""
+    seen = set()
+    previous = None
+    for meta in cassettes:
+        gene = meta["candidate"]
+        if gene != previous:
+            if gene in seen:
+                return False
+            seen.add(gene)
+            previous = gene
+    return True
+
+
+def optimize_cassette_layout(cassettes, vector_id=""):
+    """Exhaustively rank all 24 four-cassette layouts without changing guides.
+
+    The promoter and Golden-Gate pairing stay attached to the cassette position.
+    Objectives are lexicographic: fewest start-base mismatches, adjacent gene
+    blocks, least displacement from the input order, then source-index order.
+    """
+    if len(cassettes) != 4:
+        raise ValueError(f"expected 4 cassettes, got {len(cassettes)}")
+
+    evaluated = []
+    for candidate_no, order in enumerate(permutations(range(4)), 1):
+        ordered = [cassettes[i] for i in order]
+        guides = [(i + 1, r["protospacer"]) for i, r in enumerate(ordered)]
+        records, gg = cassette_plan(guides, method="method2")
+        mismatches = sum(r["start_base_rule"] == "mismatch" for r in records)
+        adjacent = _adjacent_gene_blocks(ordered)
+        displacement = sum(abs(new_i - old_i) for new_i, old_i in enumerate(order))
+        objective = (mismatches, int(not adjacent), displacement, order)
+        row = {
+            "vector_id": vector_id,
+            "candidate_no": candidate_no,
+            "layout_rank": "",
+            "selected": "no",
+            "layout_algorithm": LAYOUT_ALGORITHM,
+            "source_index_order": ";".join(str(i + 1) for i in order),
+            "cassette_order": ";".join(
+                f"{_short(r['candidate'])}-g{r['guide_no']}" for r in ordered),
+            "promoters": ";".join(r["promoter"] for r in records),
+            "start_base_rules": ";".join(r["start_base_rule"] for r in records),
+            "n_start_base_matches": 4 - mismatches,
+            "n_start_base_mismatches": mismatches,
+            "gene_blocks_adjacent": "yes" if adjacent else "no",
+            "total_displacement": displacement,
+        }
+        evaluated.append((objective, ordered, records, gg, row))
+
+    evaluated.sort(key=lambda item: item[0])
+    for rank, item in enumerate(evaluated, 1):
+        item[-1]["layout_rank"] = rank
+    evaluated[0][-1]["selected"] = "yes"
+    best = evaluated[0]
+    return best[1], best[2], best[3], [item[-1] for item in evaluated], best[-1]
+
+
 def main():
     out_dir = OUT_DIR / OUT_SUBDIR
     opt_dir = out_dir / "optimization"
@@ -189,6 +259,7 @@ def main():
                 top20_counts[r["tf_id"]] = top20_counts.get(r["tf_id"], 0) + 1
 
     plan_rows, order_rows, summary_rows, amp_out_rows = [], [], [], []
+    layout_rows = []
     for pair in PAIRS:
         vid = pair["vector_id"]
         genes = pair["genes"]
@@ -201,8 +272,9 @@ def main():
         if len(cassettes) != 4:
             raise SystemExit(f"{vid}: expected 4 guides, got {len(cassettes)}")
 
-        guides = [(i + 1, r["protospacer"]) for i, r in enumerate(cassettes)]
-        records, gg = cassette_plan(guides, method="method2")
+        cassettes, records, gg, candidates, best_layout = optimize_cassette_layout(
+            cassettes, vid)
+        layout_rows.extend(candidates)
         if len({rec["promoter"] for rec in records}) != 4:
             raise SystemExit(f"{vid}: promoters are not distinct")
         for rec, meta in zip(records, cassettes):
@@ -292,6 +364,10 @@ def main():
             "genes": ";".join(_short(g) for g in genes),
             "note": pair.get("note", "") + _t0_note(cassettes, amp_by_guide),
             "selection_algorithm": "r1_pair_residual_cfd",
+            "layout_algorithm": LAYOUT_ALGORITHM,
+            "n_layout_candidates": len(candidates),
+            "n_start_base_matches": best_layout["n_start_base_matches"],
+            "n_start_base_mismatches": best_layout["n_start_base_mismatches"],
             "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),
             "promoters": ";".join(rec["promoter"] for rec in records),
@@ -328,6 +404,7 @@ def main():
     _write("primers_order.tsv", ORDER_COLS, order_rows)
     _write("amplicon_primers.tsv", AMP_COLS, amp_out_rows)
     _write("vector_summary.tsv", SUMMARY_COLS, summary_rows)
+    _write("layout_candidates.tsv", LAYOUT_COLS, layout_rows)
     print(f"[design_coknock] done: {len(PAIRS)} vectors, {len(plan_rows)} cassettes")
 
 

@@ -11,6 +11,7 @@ Reference anchors:
 import csv
 import gzip
 import sys
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -355,7 +356,10 @@ def test_coknock_4cassette_outputs_consistent():
         # 4 cassettes, 2 guides per gene, promoters distinct, GG pairing n=4
         assert [r["cassette_no"] for r in rows] == ["1", "2", "3", "4"]
         genes = [r["candidate"] for r in rows]
-        assert genes[0] == genes[1] and genes[2] == genes[3] and genes[0] != genes[2]
+        assert len(set(genes)) == 2
+        assert sorted(genes.count(g) for g in set(genes)) == [2, 2]
+        for gene in set(genes):
+            assert {r["gene_guide_no"] for r in rows if r["candidate"] == gene} == {"1", "2"}
         assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c", "OsU3", "OsU6b"]
         assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/3", "3/4", "4/B-L"]
         for row in rows:
@@ -363,6 +367,91 @@ def test_coknock_4cassette_outputs_consistent():
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
             exp = "ok" if row["protospacer"][0] == PROMOTER_START_BASE[row["promoter"]] else "mismatch"
             assert row["start_base_rule"] == exp
+
+
+def test_coknock_layout_enumerates_24_with_deterministic_tiebreak():
+    from design_coknock import optimize_cassette_layout
+
+    cassettes = [
+        {"candidate": "G1", "guide_no": "1", "protospacer": "C" + "A" * 19},
+        {"candidate": "G2", "guide_no": "1", "protospacer": "C" * 20},
+        {"candidate": "G2", "guide_no": "2", "protospacer": "C" + "G" * 19},
+        {"candidate": "G1", "guide_no": "2", "protospacer": "C" + "T" * 19},
+    ]
+    ordered, records, gg, rows, best = optimize_cassette_layout(cassettes, "TEST")
+    expected_orders = {";".join(str(i + 1) for i in p) for p in permutations(range(4))}
+    assert len(rows) == 24
+    assert {r["source_index_order"] for r in rows} == expected_orders
+    assert {r["candidate_no"] for r in rows} == set(range(1, 25))
+    assert [r["layout_rank"] for r in rows] == list(range(1, 25))
+    assert sum(r["selected"] == "yes" for r in rows) == 1
+
+    # Two adjacent-block layouts tie on all biological/displacement objectives.
+    # The lexicographically smaller source-index order must always win.
+    assert best["source_index_order"] == "1;4;2;3"
+    tied = next(r for r in rows if r["source_index_order"] == "2;3;1;4")
+    for key in ("n_start_base_mismatches", "gene_blocks_adjacent", "total_displacement"):
+        assert best[key] == tied[key]
+    assert best["n_start_base_mismatches"] == 4
+    assert best["gene_blocks_adjacent"] == "yes"
+    assert best["total_displacement"] == 4
+    assert optimize_cassette_layout(cassettes, "TEST")[3] == rows
+
+    source = [int(i) - 1 for i in best["source_index_order"].split(";")]
+    assert ordered == [cassettes[i] for i in source]
+    assert {(r["candidate"], r["guide_no"], r["protospacer"]) for r in ordered} == {
+        (r["candidate"], r["guide_no"], r["protospacer"]) for r in cassettes}
+    assert [r["promoter"] for r in records] == ["OsU6a", "OsU6c", "OsU3", "OsU6b"]
+    assert [(a, b) for a, b, _ in gg] == [("B-R", "2"), ("2", "3"),
+                                          ("3", "4"), ("4", "B-L")]
+    for rec, meta in zip(records, ordered):
+        fwd, rev = method2_primers(rec["promoter"], meta["protospacer"])
+        assert rec["primer_fwd"] == fwd and rec["primer_rev"] == rev
+
+
+def test_coknock_layout_candidates_match_final_plan():
+    from design_coknock import LAYOUT_ALGORITHM
+
+    out = ROOT / "results" / "09_crispr" / "coknock_4cassette"
+    path = out / "layout_candidates.tsv"
+    if not path.exists():
+        pytest.skip("optimized co-knockout layout results absent on this branch")
+    layouts = list(csv.DictReader(open(path, encoding="utf-8"), delimiter="\t"))
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    summaries = {r["vector_id"]: r for r in csv.DictReader(
+        open(out / "vector_summary.tsv", encoding="utf-8"), delimiter="\t")}
+    assert len(layouts) == 48
+    expected_matches = {"COK01": 1, "COK02": 2}
+    for vid in ("COK01", "COK02"):
+        rows = [r for r in layouts if r["vector_id"] == vid]
+        assert len(rows) == 24
+        assert len({r["source_index_order"] for r in rows}) == 24
+
+        def objective(r):
+            source = tuple(int(i) for i in r["source_index_order"].split(";"))
+            return (int(r["n_start_base_mismatches"]),
+                    int(r["gene_blocks_adjacent"] == "no"),
+                    int(r["total_displacement"]), source)
+
+        assert rows == sorted(rows, key=objective)
+        selected = [r for r in rows if r["selected"] == "yes"]
+        assert len(selected) == 1
+        best = selected[0]
+        assert objective(best) == min(objective(r) for r in rows)
+        assert int(best["n_start_base_matches"]) == expected_matches[vid]
+
+        final = sorted((r for r in plan if r["vector_id"] == vid),
+                       key=lambda r: int(r["cassette_no"]))
+        final_order = ";".join(
+            f"{r['candidate'].replace('LOC_Os', 'Os')}-g{r['gene_guide_no']}" for r in final)
+        assert best["cassette_order"] == final_order
+        assert best["start_base_rules"] == ";".join(r["start_base_rule"] for r in final)
+        summary = summaries[vid]
+        assert summary["layout_algorithm"] == LAYOUT_ALGORITHM
+        assert int(summary["n_layout_candidates"]) == 24
+        assert int(summary["n_start_base_matches"]) == expected_matches[vid]
+        assert int(summary["n_start_base_mismatches"]) == 4 - expected_matches[vid]
 
 
 def test_coknock_joint_selection_uses_residual_not_total_cfd():
