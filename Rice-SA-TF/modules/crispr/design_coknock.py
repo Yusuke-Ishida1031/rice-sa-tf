@@ -252,6 +252,12 @@ def _design_amplicons_for_guides(guide_rows, n_pairs=6):
                 "rev_genome_copies": gcache.get(p["rev_seq"], ""),
                 "product_bp": p["product_bp"],
                 "fwd_tm": p["fwd_tm"], "rev_tm": p["rev_tm"],
+                "fwd_hairpin": p.get("fwd_hairpin", ""),
+                "rev_hairpin": p.get("rev_hairpin", ""),
+                "fwd_clamp_gc5": p.get("fwd_clamp_gc5", ""),
+                "rev_clamp_gc5": p.get("rev_clamp_gc5", ""),
+                "cut_margin_fwd": p.get("cut_margin_fwd", ""),
+                "cut_margin_rev": p.get("cut_margin_rev", ""),
             })
         if sq is not None:
             qc_rows.append({
@@ -265,6 +271,9 @@ def _design_amplicons_for_guides(guide_rows, n_pairs=6):
                 "rev_partner_tmm": "", "rev_partner_3p_mm": "",
                 "rev_genome_copies": "", "product_bp": "",
                 "fwd_tm": sq["tm"], "rev_tm": "",
+                "fwd_hairpin": "", "rev_hairpin": "",
+                "fwd_clamp_gc5": "", "rev_clamp_gc5": "",
+                "cut_margin_fwd": "", "cut_margin_rev": "",
             })
         amp_by_guide[(gene, gno)] = rows
         for p in pairs:
@@ -439,7 +448,12 @@ def main():
                 "filters, Tm-aware cassette assignment; genotyping primers "
                 "require 3'-end partner discrimination + whole-genome single-copy "
                 "uniqueness, 6 distinct pairs per guide (min-cost matching) and "
-                "a jointly selected specific Sanger primer."
+                "a jointly selected specific Sanger primer. "
+                "Iter6 biology-aware optimisation: rice SA RNA-seq expression / "
+                "SA-TF / WRKY-family / promoter-weighted off-target risk, "
+                "GC 40-70% preference, exon-boundary and sgRNA hairpin safety, "
+                "Pol III +1 start-base weighting; genotyping primers add "
+                "hairpin/3'-GC-clamp scoring and >=80 bp cut-to-primer margin."
                 if opt_guides.exists() else ""),
             "n_cassettes": len(records),
             "cassette_order": ";".join(order_lbl),

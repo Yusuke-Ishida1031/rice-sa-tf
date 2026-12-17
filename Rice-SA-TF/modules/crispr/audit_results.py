@@ -582,6 +582,26 @@ def check_primers(rep, guides_map, plan_path, order_path, amp_path, label,
                     if copies != 1:
                         qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
                                       f"genome copies {copies} != 1"))
+                try:
+                    mf = int(q["cut_margin_fwd"])
+                    mr = int(q["cut_margin_rev"])
+                    hf = int(q["fwd_hairpin"])
+                    hr = int(q["rev_hairpin"])
+                    cf = int(q["fwd_clamp_gc5"])
+                    cr = int(q["rev_clamp_gc5"])
+                except (ValueError, KeyError):
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                  "primer biology QC missing"))
+                    continue
+                if mf < 80 or mr < 80:
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                  f"cut margin <80 bp ({mf}/{mr})"))
+                if max(hf, hr) > 7:
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                  f"primer hairpin >7 ({hf}/{hr})"))
+                if not (1 <= cf <= 5 and 1 <= cr <= 5):
+                    qfail.append((f"{r['candidate']} g{r['guide_no']} p{r['pair_no']}",
+                                  f"3' GC clamp missing ({cf}/{cr})"))
             for (cand, gno), rows in by_guide_amp.items():
                 sqrows = [q for q in qc if q["candidate"] == cand
                           and q["guide_no"] == gno and q["pair_no"] == "SQ"]

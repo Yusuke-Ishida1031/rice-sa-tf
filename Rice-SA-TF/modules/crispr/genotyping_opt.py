@@ -129,6 +129,29 @@ def _spec_rank(tmm, pmm):
     return -min(tmm, 8) - 0.5 * min(pmm, 4)
 
 
+def _hairpin_max(seq):
+    """Longest reverse-complement stem (loop >=3 nt) within an oligo."""
+    best = 0
+    n = len(seq)
+    for i in range(n):
+        for j in range(i + 3, n):
+            k = 0
+            while i + k < j and j + k < n and seq[i + k] == revcomp(seq[j + k]):
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def _clamp_pen(seq):
+    """3'-terminal GC clamp preference: 1-2 G/C in the last 5 nt."""
+    gc5 = sum(1 for c in seq[-5:] if c in "GC")
+    if 1 <= gc5 <= 2:
+        return 0.0
+    if gc5 == 0:
+        return 1.5
+    return 0.2
+
+
 def _collect_oligos(seq, spans, partner_window, sidx, exclude_seqs=None,
                     max_per_dir=60, min_sep=5):
     """Specific primer candidates per direction with position de-duplication.
@@ -146,6 +169,8 @@ def _collect_oligos(seq, spans, partner_window, sidx, exclude_seqs=None,
             if not _oligo_ok(oligo) or oligo in seen:
                 continue
             if exclude_seqs and oligo in exclude_seqs:
+                continue
+            if _hairpin_max(oligo) > 7:
                 continue
             seen.add(oligo)
             tmm, pmm = partner_best(oligo, partner_window, sidx)
@@ -306,19 +331,35 @@ def design_guide_from_candidates(guide_row, ctx, unique_counts, n_pairs=6,
     R = [c for c in cand["R"] if unique_counts.get(c["seq"]) == 1]
     edges = []
     avoid = set(avoid_seqs or ())
+    cut_rel = int(guide_row["cut_site"]) - ctx["off"]
     for fi, fc in enumerate(F):
+        hpf = _hairpin_max(fc["seq"])
+        cpf = _clamp_pen(fc["seq"])
         for ri, rc in enumerate(R):
             prod = rc["pos"] + rc["len"] - 1 - fc["pos"] + 1
             if prod < MIN_PRODUCT or prod > MAX_PRODUCT:
                 continue
+            # keep the cut site >=80 bp inside both amplicon ends so Sanger
+            # sequencing and indel calls are reliable
+            m_f = cut_rel - fc["pos"]
+            m_r = rc["pos"] + rc["len"] - 1 - cut_rel
+            if m_f < 80 or m_r < 80:
+                continue
             if _three_prime_dimer(fc["seq"], rc["seq"]):
                 continue
+            hpr = _hairpin_max(rc["seq"])
+            if max(hpf, hpr) > 7:
+                continue
+            cpr = _clamp_pen(rc["seq"])
             score = (abs((fc["tm"] + rc["tm"]) / 2 - 60) * 2.0
                      + abs(prod - 1200) / 500.0
                      + abs(fc["len"] - 21) / 4.0
                      + abs(rc["len"] - 21) / 4.0
                      + 0.15 * (_spec_rank(fc["tmm"], fc["pmm"])
                                + _spec_rank(rc["tmm"], rc["pmm"]))
+                     + 0.25 * (max(0, hpf - 4) + max(0, hpr - 4))
+                     + cpf + cpr
+                     + abs(m_f - m_r) / 1000.0
                      + (10.0 if fc["seq"] in avoid else 0.0)
                      + (10.0 if rc["seq"] in avoid else 0.0))
             payload = (fi, ri, fc, rc, prod, score)
@@ -365,6 +406,12 @@ def design_guide_from_candidates(guide_row, ctx, unique_counts, n_pairs=6,
             "product_bp": prod, "score": round(pscore, 2),
             "fwd_partner_tmm": fc["tmm"], "fwd_partner_pmm": fc["pmm"],
             "rev_partner_tmm": rc["tmm"], "rev_partner_pmm": rc["pmm"],
+            "fwd_hairpin": _hairpin_max(fc["seq"]),
+            "rev_hairpin": _hairpin_max(rc["seq"]),
+            "fwd_clamp_gc5": sum(1 for c in fc["seq"][-5:] if c in "GC"),
+            "rev_clamp_gc5": sum(1 for c in rc["seq"][-5:] if c in "GC"),
+            "cut_margin_fwd": cut_rel - fc["pos"],
+            "cut_margin_rev": rc["pos"] + rc["len"] - 1 - cut_rel,
         })
     picked.sort(key=lambda p: p["product_bp"])
     sq = {**sq, "pos": ctx["off"] + sq["pos"]}
@@ -395,7 +442,9 @@ def _sq_candidates(strand, ctx, unique_counts, avoid_seqs):
             dist_pen = 0.0 if 100 <= dist <= 300 else abs(dist - 200) / 200.0
             orient_pen = 0.0 if direction == preferred else 2.0
             score = (abs(c["tm"] - 60) + dist_pen + orient_pen
-                     + 0.15 * _spec_rank(c["tmm"], c["pmm"]))
+                     + 0.15 * _spec_rank(c["tmm"], c["pmm"])
+                     + _clamp_pen(c["seq"])
+                     + 0.25 * max(0, _hairpin_max(c["seq"]) - 4))
             out.append((score, {
                 "role": "seq", "dir": direction, "pos": pos,
                 "len": ln, "seq": c["seq"], "tm": c["tm"],

@@ -21,7 +21,9 @@ Improvements over Iteration 2
 import csv
 import gzip
 import json
+import math
 import sys
+from bisect import bisect_left, bisect_right
 from concurrent.futures import ProcessPoolExecutor
 from itertools import combinations, product
 from pathlib import Path
@@ -37,10 +39,18 @@ CACHE_PATH = ROOT / "work" / "coknock_exact_cache.json.gz"
 GUIDES_ALL = ROOT / "results" / "09_crispr" / "guides_all_scored.tsv.gz"
 BASE_GUIDES = ROOT / "results" / "09_crispr" / "guides_selected.tsv"
 
-WEIGHTS = dict(rs2_mean=.30, rs2_min=.10, dom=.15, max_total=.10,
-               union_sum=.10, union_cds=.08, union_max=.04,
-               start=.05, tm=.05, gc=.03)
+WEIGHTS = dict(rs2_mean=.30, rs2_min=.10, dom=.15,
+               union_sum=.08, union_bio=.15, union_max=.05,
+               start=.05, tm=.05, gc=.04,
+               exon=.02, hairpin=.01)
 MIN_RS2 = 0.40
+# rice biological region weights for residual off-target sites
+REGION_BIO_WEIGHT = {
+    "CDS": 3.0,
+    "five_prime_UTR": 1.5, "three_prime_UTR": 1.5,
+    "upstream": 1.5, "promoter": 1.5, "downstream": 1.0,
+    "intron": 0.5, "intergenic": 0.15,
+}
 
 GUIDE_COLS = [
     "candidate", "family", "symbol", "guide_no", "protospacer", "pam",
@@ -131,9 +141,107 @@ def ensure_cache(genes, cache_path=CACHE_PATH):
     return cache
 
 
+def _load_bio_context():
+    """Load rice SA RNA-seq expression, SA-associated TF / WRKY family sets,
+    transcript structures and promoter TSS maps for biological weighting."""
+    from reference import load_locus_transcripts, load_transcripts, revcomp
+    expr = {}
+    p = ROOT / "results" / "04_expression" / "sa_rnaseq.tsv"
+    if p.exists():
+        with open(p, encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                try:
+                    expr[r["gene_id"]] = float(r["base_mean_cpm"])
+                except (ValueError, KeyError):
+                    pass
+    tf = set()
+    p = ROOT / "results" / "05_integration" / "top20_TF_per_SA_gene.tsv"
+    if p.exists():
+        with open(p, encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                tf.add(r["tf_id"])
+    wrky = set()
+    p = ROOT / "results" / "08_homology" / "homologs_per_TF.tsv"
+    if p.exists():
+        with open(p, encoding="utf-8-sig") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                if r.get("family") == "WRKY":
+                    wrky.add(r["homolog_locus"])
+    tx_all = load_transcripts()
+    by_locus = load_locus_transcripts(tx_all)
+    tss_p, tss_m = {}, {}
+    for locus, rows in by_locus.items():
+        if not rows or not rows[0].exons:
+            continue
+        t = rows[0]
+        tss = t.exons[0][0] if t.strand == "+" else t.exons[-1][1]
+        if t.strand == "+":
+            tss_p.setdefault(t.chrom, []).append((tss, locus))
+        else:
+            tss_m.setdefault(t.chrom, []).append((tss, locus))
+    for d in (tss_p, tss_m):
+        for c in d:
+            d[c].sort()
+    return expr, tf, wrky, by_locus, tss_p, tss_m
+
+
+def _promoter_gene(chrom, pos, tss_p, tss_m):
+    arr = tss_p.get(chrom, [])
+    if arr:
+        i = bisect_left(arr, (pos + 1, ""))
+        if i < len(arr) and arr[i][0] - pos <= 2000:
+            return arr[i][1]
+    arr = tss_m.get(chrom, [])
+    if arr:
+        i = bisect_right(arr, (pos - 1, "\uffff")) - 1
+        if i >= 0 and pos - arr[i][0] <= 2000:
+            return arr[i][1]
+    return ""
+
+
+def _site_bio_weight(info, chrom, pos, expr, tf, wrky, tss_p, tss_m):
+    host = info.get("host") or ""
+    region = info.get("region", "intergenic")
+    if not host:
+        g = _promoter_gene(chrom, pos, tss_p, tss_m)
+        if g:
+            host = g
+            region = "promoter"
+        else:
+            region = "intergenic"
+    rw = REGION_BIO_WEIGHT.get(region, 0.15)
+    cpm = expr.get(host, 0.0)
+    ef = 1.0 + min(math.log2(1.0 + cpm) / 8.0, 1.0)
+    tfw = 2.0 if host in wrky else (1.5 if host in tf else 1.0)
+    return rw * ef * tfw, region, host
+
+
+def _hairpin_stem(ps):
+    from reference import revcomp
+    best = 0
+    n = len(ps)
+    for i in range(n):
+        for j in range(i + 3, n):
+            k = 0
+            while i + k < j and j + k < n and ps[i + k] == revcomp(ps[j + k]):
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def _exon_boundary_dist(by_locus, locus, cut):
+    dists = []
+    for t in by_locus.get(locus, []):
+        for s, e in t.exons:
+            if s <= cut <= e:
+                dists.append(min(cut - s, e - cut))
+    return min(dists) if dists else 0
+
+
 def load_meta(pairs, cache):
     genes = {g for p in pairs for g in p["genes"]}
     partner = partner_map(pairs)
+    expr, tf, wrky, by_locus, tss_p, tss_m = _load_bio_context()
     rows = list(csv.DictReader(gzip.open(
         GUIDES_ALL, "rt", encoding="utf-8"), delimiter="\t"))
     meta = {}
@@ -154,11 +262,18 @@ def load_meta(pairs, cache):
             sk = (h["chrom"], h["start"], h["end"], h["strand"])
             seed_mm = sum(1 for k, (x, y) in enumerate(zip(r["protospacer"], h["off"]))
                           if x != y and 8 <= k <= 19)
+            bw, breg, bhost = _site_bio_weight(
+                h, h["chrom"], h["start"], expr, tf, wrky, tss_p, tss_m)
             sites[sk] = {"cfd": h["cfd"], "host": h["host"],
-                         "region": h["region"], "seed_mm": seed_mm}
+                         "region": h["region"], "seed_mm": seed_mm,
+                         "bio_weight": round(bw, 4), "bio_region": breg,
+                         "bio_host": bhost}
+        cut = int(r["cut_site"])
         meta[key] = {
             **r, "key": key, "own": own, "cocut": cocut, "risk": risk,
             "rest": rest, "sites": sites,
+            "exon_boundary_dist": _exon_boundary_dist(by_locus, locus, cut),
+            "hairpin": _hairpin_stem(r["protospacer"]),
             "off_max_cfd": max((h["cfd"] for h in rest), default=0.0),
             "off_max_cfd_nocut": max((h["cfd"] for h in risk), default=0.0),
             "off_sum_cfd": round(sum(h["cfd"] for h in rest), 4),
@@ -172,11 +287,13 @@ def load_meta(pairs, cache):
 
 
 def gc_pen(gc):
+    """Rice CRISPR guide GC window: 40-70% is well supported; penalise
+    extreme low-GC (<40%) and high-GC (>70%) guides."""
     gc = float(gc)
-    if 45 <= gc <= 70:
+    if 40 <= gc <= 70:
         return 0.0
-    if gc < 45:
-        return (45 - gc) / 45.0
+    if gc < 40:
+        return (40 - gc) / 20.0
     return (gc - 70) / 30.0
 
 
@@ -232,6 +349,10 @@ def gene_pairs(meta, gene, gene_slot):
             "max_nc": max(a["off_max_cfd_nocut"], b["off_max_cfd_nocut"]),
             "sum_nc": a["off_sum_cfd_nocut"] + b["off_sum_cfd_nocut"],
             "gc_score": 1.0 - (gc_pen(a["gc_pct"]) + gc_pen(b["gc_pct"])) / 2.0,
+            "exon_score": (min(1.0, a["exon_boundary_dist"] / 50.0)
+                           + min(1.0, b["exon_boundary_dist"] / 50.0)) / 2.0,
+            "hairpin_score": (max(0.0, 1.0 - max(0, a["hairpin"] - 4) * 0.2)
+                              + max(0.0, 1.0 - max(0, b["hairpin"] - 4) * 0.2)) / 2.0,
             "primer_opts": _primer_opts(gene_slot, a, b),
         })
     if not out:
@@ -247,6 +368,7 @@ def union_risk(guides):
         for sk, info in g["sites"].items():
             site_infos.setdefault(sk, []).append(info)
     union_sum = union_cds = union_max = union_cds_max = 0.0
+    union_bio = union_bio_max = 0.0
     n_gt02 = 0
     seed0_sum = 0.0
     for infos in site_infos.values():
@@ -259,6 +381,9 @@ def union_risk(guides):
         if any(i["host"] and i["region"] == "CDS" for i in infos):
             union_cds += u
             union_cds_max = max(union_cds_max, u)
+        bw = max(i.get("bio_weight", 1.0) for i in infos)
+        union_bio += u * bw
+        union_bio_max = max(union_bio_max, u * bw)
         if u > 0.2:
             n_gt02 += 1
         if any(i["seed_mm"] == 0 for i in infos):
@@ -267,6 +392,8 @@ def union_risk(guides):
             "union_cds": round(union_cds, 4),
             "union_max": round(union_max, 4),
             "union_cds_max": round(union_cds_max, 4),
+            "union_bio": round(union_bio, 4),
+            "union_bio_max": round(union_bio_max, 4),
             "n_gt02": n_gt02, "seed0_sum": round(seed0_sum, 4),
             "n_sites": len(site_infos)}
 
@@ -298,21 +425,28 @@ def vector_evaluate(meta, x, y, genes):
     tm_score = max(0.0, 1.0 - spread / 15.0
                    - max(0.0, max_tm - 88.0) / 5.0)
     gc = (x["gc_score"] + y["gc_score"]) / 2.0
+    exon = (x["exon_score"] + y["exon_score"]) / 2.0
+    hairpin = (x["hairpin_score"] + y["hairpin_score"]) / 2.0
     score = (WEIGHTS["rs2_mean"] * mean_rs2
              + WEIGHTS["rs2_min"] * min_rs2
              + WEIGHTS["dom"] * dom
-             + WEIGHTS["max_total"] * (1 - max_total / 0.6)
-             + WEIGHTS["union_sum"] * max(0.0, 1 - ur["union_sum"] / 8.0)
-             + WEIGHTS["union_cds"] * max(0.0, 1 - ur["union_cds"] / 4.0)
+             + WEIGHTS["union_sum"] * max(0.0, 1 - ur["union_sum"] / 10.0)
+             + WEIGHTS["union_bio"] * max(0.0, 1 - ur["union_bio"] / 25.0)
              + WEIGHTS["union_max"] * (1 - ur["union_max"] / 0.6)
              + WEIGHTS["start"] * start
              + WEIGHTS["tm"] * tm_score
-             + WEIGHTS["gc"] * gc)
+             + WEIGHTS["gc"] * gc
+             + WEIGHTS["exon"] * exon
+             + WEIGHTS["hairpin"] * hairpin)
     info = {"score": round(score, 4), "rs2_mean": round(mean_rs2, 4),
             "rs2_min": round(min_rs2, 4), "dom": x["dom"] + y["dom"],
             "max_total": max_total, "start_ok": ok,
             "tm_spread": round(spread, 2), "max_tm": round(max_tm, 2),
-            "gc_score": round(gc, 4), "int_risk": int_risk, **ur}
+            "gc_score": round(gc, 4), "exon_score": round(exon, 4),
+            "hairpin_score": round(hairpin, 4),
+            "min_exon_dist": min(g["exon_boundary_dist"] for g in guides),
+            "max_hairpin": max(g["hairpin"] for g in guides),
+            "int_risk": int_risk, **ur}
     return score, info
 
 
@@ -340,8 +474,9 @@ def select_guides(pairs):
         print(f"[coknock_opt] {pair['vector_id']} score={sc:.4f} "
               f"rs2={info['rs2_mean']:.3f}/{info['rs2_min']:.3f} "
               f"maxCFD={info['max_total']:.4f} union={info['union_sum']:.3f} "
-              f"cds={info['union_cds']:.3f} start={info['start_ok']}/4 "
-              f"tmsp={info['tm_spread']:.1f} "
+              f"bio={info['union_bio']:.2f} cds={info['union_cds']:.3f} "
+              f"start={info['start_ok']}/4 tmsp={info['tm_spread']:.1f} "
+              f"exonMin={info['min_exon_dist']} hpMax={info['max_hairpin']} "
               f"{genes[0]}: {x['a']['protospacer']}/{x['b']['protospacer']} "
               f"{genes[1]}: {y['a']['protospacer']}/{y['b']['protospacer']}")
     return out, meta, cache
@@ -473,8 +608,11 @@ def write_outputs(selected, meta, cache, out_dir):
         w.writerows(off_rows)
     qc_cols = ["vector_id", "genes", "score", "rs2_mean", "rs2_min", "dom",
                "max_total", "union_sum", "union_cds", "union_max",
-               "union_cds_max", "n_gt02", "seed0_sum", "n_sites",
-               "start_ok", "tm_spread", "max_tm", "gc_score", "int_risk"]
+               "union_cds_max", "union_bio", "union_bio_max",
+               "n_gt02", "seed0_sum", "n_sites",
+               "start_ok", "tm_spread", "max_tm", "gc_score",
+               "exon_score", "hairpin_score", "min_exon_dist", "max_hairpin",
+               "int_risk"]
     qc_rows = []
     for sel in selected:
         pair = sel["pair"]
