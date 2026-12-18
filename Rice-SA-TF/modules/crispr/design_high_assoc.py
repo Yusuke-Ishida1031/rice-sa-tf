@@ -36,6 +36,7 @@ from design_coknock import (  # noqa: E402
     AMP_COLS, ORDER_COLS, PLAN_COLS, SUMMARY_COLS,
     _order, _short, _vector_digest,
 )
+from constants import PROMOTER_LAYOUT_2  # noqa: E402
 from primer_design import cassette_plan, method2_primers  # noqa: E402
 from reference import OUT_DIR  # noqa: E402
 
@@ -99,8 +100,9 @@ def main():
         if len(rows) != 2:
             raise SystemExit(f"{gene}: expected 2 selected guides, got {len(rows)}")
         guides = [(i + 1, r["protospacer"]) for i, r in enumerate(rows)]
-        records, gg = cassette_plan(guides, method="method2")
-        if [rec["promoter"] for rec in records] != ["OsU6a", "OsU6c"]:
+        records, gg = cassette_plan(guides, method="method2",
+                                    promoters=PROMOTER_LAYOUT_2)
+        if [rec["promoter"] for rec in records] != PROMOTER_LAYOUT_2:
             raise SystemExit(f"{vid}: unexpected promoter assignment")
         for rec, meta in zip(records, rows):
             fwd, rev = method2_primers(rec["promoter"], meta["protospacer"])

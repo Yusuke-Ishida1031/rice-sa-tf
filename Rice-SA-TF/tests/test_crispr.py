@@ -634,7 +634,7 @@ def test_high_assoc_2cassette_outputs_consistent():
         rows.sort(key=lambda r: int(r["cassette_no"]))
         assert [r["cassette_no"] for r in rows] == ["1", "2"]
         assert len({r["candidate"] for r in rows}) == 1
-        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c"]
+        assert [r["promoter"] for r in rows] == ["OsU3", "OsU6a"]
         assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/B-L"]
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])
@@ -662,7 +662,7 @@ def test_other_family_high_assoc_outputs_consistent():
         rows.sort(key=lambda r: int(r["cassette_no"]))
         assert [r["cassette_no"] for r in rows] == ["1", "2"]
         assert len({r["candidate"] for r in rows}) == 1
-        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c"]
+        assert [r["promoter"] for r in rows] == ["OsU3", "OsU6a"]
         assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/B-L"]
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])

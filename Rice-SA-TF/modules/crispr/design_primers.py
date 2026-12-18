@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "modules" / "crispr"))
 
 from reference import OUT_DIR, load_genome, load_transcripts  # noqa: E402
 from constants import (  # noqa: E402
-    DIAG_SITES, SGRNA_SCAFFOLD_76, SGRNA_TERMINATOR,
+    DIAG_SITES, PROMOTER_LAYOUT_2, SGRNA_SCAFFOLD_76, SGRNA_TERMINATOR,
 )
 from primer_design import (  # noqa: E402
     UNIVERSAL_ORDER, cassette_plan, design_amplicon, design_seq_primer,
@@ -159,6 +159,8 @@ def main():
                     help="optional output directory (default results/09_crispr)")
     ap.add_argument("--flank", type=int, default=600,
                     help="amplicon primer search flank around the target (bp, default 600)")
+    ap.add_argument("--two-cassette-layout", action="store_true",
+                    help="2-cassette vectors use OsU3-OsU6a (pYL protocol 4.4)")
     args = ap.parse_args()
     flank = args.flank
     methods = {"method2", "method1"} & ({args.method} if args.method != "both"
@@ -183,8 +185,10 @@ def main():
         symbol = rows[0]["symbol"]
         family = rows[0]["family"]
         guides = [(int(r["guide_no"]), r["protospacer"]) for r in rows]
+        layout = (PROMOTER_LAYOUT_2 if (args.two_cassette_layout
+                                        and len(guides) == 2) else None)
         for method in sorted(methods):
-            records, gg = cassette_plan(guides, method=method)
+            records, gg = cassette_plan(guides, method=method, promoters=layout)
             for rec, (pps, pgs, idx) in zip(records, gg):
                 plan_rows.append({
                     "candidate": locus, "family": family, "symbol": symbol,
