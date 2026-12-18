@@ -1,13 +1,14 @@
 # wuhaoyu 的 CRISPR 载体设计 MVP（代码）
 
-> 本文件夹由本人维护，其他人请勿修改。来源分支：`why`（迭代提交 `0195f4c` / `cf8b4a0` / `6a8ffc6` / `a7d47e8`）
+> 本文件夹由本人维护，其他人请勿修改。来源分支：`why`（迭代提交 `0195f4c` / `cf8b4a0` / `6a8ffc6` / `a7d47e8` / `c5918c5`）
 
 ## 方法概述
 
-在 3 个候选 TF 家族（WRKY / AP2-ERF / bZIP）中，对关联靶基因数 ≥3 的成员做双基因共敲：
-每个基因选 2 条 guide，一个 pYLCRISPR/Cas9-MH/B 载体装 4 个 gRNA 表达盒，采用 overlapping PCR
-获得表达盒后与载体 BsaI 边切边连。guide 用 RS2 + 结构域 + 残余 CFD 联合优化，盒序用 24 种
-排列穷举（启动子固定 U3—U6a—U6b—U6c）。
+覆盖 3 个候选 TF 家族（WRKY / AP2-ERF / bZIP）中关联靶基因数 ≥3 的全部 19 个成员
+（另含 1 个同源伙伴）：每个基因选 2 条 guide，单基因装 2 盒、双基因共敲装 4 盒，
+overlapping PCR 获得表达盒后与 pYLCRISPR/Cas9-MH/B 骨架 BsaI 边切边连。guide 用
+RS2 + 结构域 + 残余 CFD 联合优化；启动子遵循使用说明 4.4（2 盒 U3—U6a，
+4 盒 U3—U6a—U6b—U6c），共敲盒序用 24 种排列穷举。
 
 ## 入口与复现
 
@@ -16,14 +17,18 @@
 # 9 阶段统一入口（Phase A/B、高关联单基因、其他家族、共敲、审计）
 python modules/crispr/runner.py --from phase_b
 
-# 或只重跑共敲部分（复用已选 guide）
+# 单基因双靶点载体（2 盒，U3—U6a）
+python modules/crispr/design_high_assoc.py
+python modules/crispr/design_other_family.py --skip-phasea
+
+# 双基因共敲（4 盒）
 python modules/crispr/optimize_coknock.py
 python modules/crispr/design_coknock.py
 python modules/crispr/audit_results.py
 ```
 
-关键参数：残余非共敲 CFD ≤ 0.6；每基因 2 条 guide；共敲载体 4 盒，启动子
-`OsU3/OsU6a/OsU6b/OsU6c`；金门配对 `B-R/2、2/3、3/4、4/B-L`。
+关键参数：残余非共敲 CFD ≤ 0.6；每基因 2 条 guide；单基因 2 盒、共敲 4 盒；
+金门配对 `B-R/2、2/3、3/4、4/B-L`。
 
 ## 目录说明
 

@@ -192,7 +192,8 @@ def main():
     cmd = [sys.executable, str(CRISPR_DIR / "design_primers.py"),
            "--guides-tsv", str(phase_a / "guides_selected.tsv"),
            "--out-dir", str(out_dir),
-           "--flank", str(args.flank)]
+           "--flank", str(args.flank),
+           "--two-cassette-layout"]
     print("[design_other_family] running design_primers.py ...", flush=True)
     subprocess.run(cmd, check=True)
 

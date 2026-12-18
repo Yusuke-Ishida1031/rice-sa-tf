@@ -128,6 +128,9 @@ DIAG_SITES = {"SpeI": "ACTAGT", "MluI": "ACGCGT"}
 # 启动子轮换顺序固定后，盒序优化只调整哪个转录本占哪个位置，不再改动启动子序列。
 PROMOTER_LAYOUT_4 = ["OsU3", "OsU6a", "OsU6b", "OsU6c"]
 
+# 2 靶点表达盒（单基因双靶点敲除载体）：使用说明 4.4 规定 U3—U6a。
+PROMOTER_LAYOUT_2 = ["OsU3", "OsU6a"]
+
 # 各启动子 gRNA 表达盒扩增长度（bp）：BsaI 切前/切后，见使用说明 4.6(b)。
 # 原文 U6c 记为 924 bp(984 bp)，切后不应长于切前，按 BsaI 切除 30 bp 计为 894。
 CASSETTE_AMPLICON_BP = {
