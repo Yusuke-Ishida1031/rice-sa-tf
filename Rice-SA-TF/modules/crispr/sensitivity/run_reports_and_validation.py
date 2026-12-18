@@ -677,7 +677,7 @@ def main():
 
 - **bCFD**：提供了与 CRISPR-Bulge **互补但独立**的信号（pass96 Spearman 0.100），但未校准、只覆盖 NGG、且 118 原硬门控池中无更优替代；**建议 KEEP AS AUDIT / HARD-GATE REJECT for vfinal4**（可作 watchlist/软排序候选，不作为硬门控）。
 - **RAP-DB / Ensembl 剪接体一致性**：发现 **4 条正式 guide RAP-DB discordant**（2 基因：LOC_Os03g08490 g1/g2、LOC_Os09g24820 g1/g2），但 118 池内无 concordant 替代；RAP-DB 硬门控使 2 基因无解；Ensembl 硬门控使 7 基因无解；**建议对 RAP-DB/Ensembl 仅作审计/注释复核（KEEP AS AUDIT），不得作为硬门控**。
-- **联合优化**：C6（bCFD+RAP-DB+Ensembl）在 47 基因中仅 28 个保持完整 2-guide，9 基因无解，丢失 25 条正式基线 guide；**联合硬门控 REJECT**。
+- **联合优化**：C6（bCFD+RAP-DB+Ensembl）在 47 基因中仅 29 个保持完整 2-guide（9 partial、9 无解），正式 44 基因中 28 个保持完整，丢失 25 条正式基线 guide；**联合硬门控 REJECT**。
 - **Pareto**：pass 96 中 84 个候选非支配；基线 pair 在 47 基因中 0 个被其他可行 pair 支配；200 个 ±30% 权重场景下 47/47 基因首选 pair 稳定（但多数基因池内仅有 1–2 个可行 pair，稳定性解释力有限）；**无强证据支持替换任何正式 guide**。
 - **是否建议建立 vfinal4**：**当前证据不足以支持改变正式 guide 集合或加入新硬门控**；建议维持 vfinal3_revision1 正式 44 基因/88 guide 不变，将 bCFD/isoform 信号保留在审计层/watchlist，并在下一版前优先补充湿实验（尤其 2 个注释冲突基因与 12 条 bCFD fail guide 的 T0 验证）。
 
