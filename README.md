@@ -202,7 +202,7 @@ python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
   - `LOC_Os09g24820 g1/g2`（Chr9:14812967 / 14812878）：位于 RAP-DB/Ensembl 注释的 UTR 而非 CDS；
   - 另有 15 条在 Ensembl 57 中非 constitutive 或表达加权覆盖 <1（含上述 4 条），最低覆盖 0.0。以上作为**人工复核项**提交（不自动改写正式集合，不自动拒绝）。
 - **aleph31 引物热力学 QC**：524 行扩增引物中 36 行带提示——30 行 `|ΔTm_NN|>4°C`、6 行 3′-二聚体风险、0 行 Tm 超出 50–68°C；建议优先复核这些引物对（详见本地 `genotyping_qc_details.tsv`）。
-- **启动子布局兼容性对比**：44 个正式基因中，若改用 2014 说明书 `OsU3–OsU6a`，**25 个基因的 19/20 nt spacer 规则会变化**（当前 OsU6a–OsU6c 下 19 nt 共 30 条 → 说明书口径 17 条）；该数字直接量化 VP-1 协议确认的实验影响，待实验室核对实物试剂盒后决定。
+- **启动子布局兼容性对比（信息性，非要求复核）**：项目既定约定、既有 `manual_cloning_notes/载体序列表.csv`（32 基因 / 64 盒全部为 OsU6a + OsU6c）、`constants.PROMOTER_CYCLE` 及 vfinal3_revision1 一致，现行布局均为 `OsU6a–OsU6c`，**按现行约定无需改动**。该对比仅说明“若实验室实物 kit 实际要求 2014 说明书 `OsU3–OsU6a` 布局”这一假设情形下的影响：44 个正式基因中 25 个的 19/20 nt spacer 规则会变化（当前 30 条 19 nt → 17 条）。该载体协议待确认项原已列在 vfinal3_revision1 自身的 `VECTOR_PROTOCOL_PENDING_ITEMS.txt`（VP-1），fusion 仅量化影响，不新增复核要求；实验室确认实物试剂盒与现行 OsU6a/OsU6c 体系一致后即可按现行结果执行。
 - **重要原则**：以上都是只读审计信号，**不自动修改 vfinal3_revision1 的 88 条正式 guide、Phase B 引物与状态机，不降低/放宽任何硬约束**；任何变更需人工复核并走审批/重跑流程。
 
 ### 5.3 尚未并入的路线图（按优先级）
