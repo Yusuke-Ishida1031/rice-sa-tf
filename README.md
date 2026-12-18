@@ -2,6 +2,8 @@
 
 本仓库是「基于启动子 motif 反向筛选水稻 SA 合成通路候选转录因子」项目的 **方法与算法代码库**，核心任务是对候选 SA-TF 进行 CRISPR/Cas9 敲除靶点（guide）设计、T0 判型引物设计与 pYLCRISPR/Cas9 载体组装方案设计。
 
+**当前版本（2026-12-19）：`vfinal3_revision1` 主干 + fusion audit 增强层**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件，见第一、五节）。
+
 > **main 分支定位（2026-12-19 起）**
 >
 > - main **只保留方法与算法文件**（`modules/`、`tests/`、`workflow/`、`config/`、`environment/`、`run_pipeline.py`、本 README）。
@@ -100,10 +102,17 @@
     │       ├── off_target.py / bulge_scan.py / bulge_risk_audit.py / crispr_bulge_model.py
     │       ├── crisot_score.py        # CRISOT 特异性（需本地 CRISOT，可选）
     │       ├── safety_gate.py / phaseB_audit.py / *reconciliation* / vfinal3r1_* 审计与复审脚本
+    │       ├── fusion/                # fusion audit 增强层（只读交叉审计，不修改主干准入）
+    │       │   ├── bcfd.py            # wujiaqin：透明 bulge-extended CFD (bCFD) 全基因组扫描
+    │       │   ├── isoform.py         # aleph31：RAP-DB 2026 / Ensembl 57 / PRJDB13649 剪接体一致性
+    │       │   ├── genotyping_qc.py   # aleph31：SantaLucia NN Tm / 发夹 / 全长 3' 二聚体 QC
+    │       │   ├── protocol_compat.py # wujiaqin/wuhaoyu：2014 说明书 vs 现行启动子布局对比
+    │       │   └── run_fusion_audit.py# 统一 CLI（输出只写本地 results/，不入库）
     │       └── data/                  # 公开模型/权重（cfd_data.json、rs2_model_nopos.json、deepspcas9.onnx、crispr_bulge/*.onnx）
     └── tests/
         ├── test_core.py
-        ├── test_crispr.py             # 98 项检查（无本地数据时数据依赖项自动 skip）
+        ├── test_crispr.py             # 98 项主干检查（无本地数据时数据依赖项自动 skip）
+        ├── test_fusion.py             # 6 项 fusion audit 单元测试
         ├── test_tf_family_members.py
         └── data/azimuth_1000guides.csv
 ```
@@ -125,8 +134,8 @@
 ```bash
 # 在仓库根目录执行（无本地结果数据时，依赖结果文件的测试自动 skip）
 python -m pytest Rice-SA-TF/tests -q
-# 清理后实测：68 passed, 30 skipped（纯方法代码）
-# 完整数据环境（daijunwei 分支 / 本地恢复结果）实测：98 passed
+# 清理后实测：74 passed, 30 skipped（纯方法代码，含 fusion audit 6 项新测试）
+# 完整数据环境（daijunwei 分支 / 本地恢复结果）主干实测：98 passed
 ```
 
 ### 4.3 本地数据摆放与复现
@@ -160,35 +169,60 @@ python Rice-SA-TF/modules/crispr/design_other_family.py --skip-phasea
 # 4) 审计与复审（按需）
 python Rice-SA-TF/modules/crispr/audit_results.py
 python Rice-SA-TF/modules/crispr/phaseB_audit.py
+
+# 5) fusion audit 增强层（只读交叉审计；数据在何处就指向何处）
+python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
+  --rice-root "<archive>/Rice-SA-TF" \
+  --steps bcfd,isoform,genotyping,protocol --workers 8
 ```
 
 说明：不同脚本的具体参数/输出目录以各模块顶部 docstring 为准；`vfinal3r1_*` 脚本是本次正式版本的审计与复审记录入口。**请勿把运行产生的 `results/`、`database/`、`logs/` 等再提交到 main。**
 
 ---
 
-## 五、后续融合清单（评审建议，暂未并入主干）
+## 五、fusion audit 增强层（2026-12-19 已并入）与后续路线图
 
-1. **来自 aleph31（优先）**
-   - `vector_assembler_zeng2018.py`：完整环状质粒模拟组装与 Biopython 独立复核（36 个 `.gb/.fasta`）；
-   - `RiceIsoformConcordance`（RAP-DB 2026-02-05 + Ensembl 57 + PRJDB13649）：多注释剪接体一致性硬检查；
-   - `offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA bulge 全基因组完全检索 + CRISPRoff/uCRISPR R-loop 热力学；
-   - 7 策略 Nash-Bargaining 多目标与 200 场景 ±30% 权重扰动鲁棒性评估；
-   - `genotyping_pro.py`：全基因组单拷贝、近缘旁系 3′-端区分、SantaLucia NN Tm 与全长 3′-二聚体 QC、跨切口缺失 PCR。
-2. **来自 wujiaqin**：bulge bCFD 全量审计流水线与无缓存端到端可复现规范；将其独立审计作为主干发布前必跑检查（发现差异时以不放松硬约束为原则处理）。
-3. **来自 wuhaoyu**：4 盒载体 24 种盒序穷举优化与 `U3-U6a(-U6b-U6c)` 说明书兼容启动子布局；与实验室实物 pYL 试剂盒核对后并入 Phase B。
-4. **来自 liu-112**：跨 guide 共同脱靶风险硬规则（同一残余切点 CFD≥0.2 的共享命中即拒绝组合），并入共敲/多靶点 Phase B 复核。
+在不改动 vfinal3_revision1 任何准入硬约束的前提下，把其他 MVP 中经过独立验证的审计/QC 能力整合为 `Rice-SA-TF/modules/crispr/fusion/`（只读交叉审计层，输出只写本地 `results/`，不入库）。
+
+### 5.1 已并入模块与贡献归属
+
+| 模块 | 贡献来源 | 功能 | 是否改变主干准入 |
+|---|---|---|---|
+| `fusion/bcfd.py` | **wujiaqin**（`bulge_off_target.py` 的 `BulgeScanner` 与 bCFD 评分） | Cas-OFFinder 式全基因组 RNA/DNA bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 扩展评分；作为独立 second-model 交叉审计，标出 >0.6 / 0.5–0.6 的 guide | 否（只读审计；不作为唯一准入） |
+| `fusion/isoform.py` | **aleph31**（`knockout_bio.RiceIsoformConcordance`） | 用 RAP-DB 2026-02-05 外显子 + Ensembl Plants 57 CDS + PRJDB13649 表达加权，对 88 条正式 guide 的切点做跨注释剪接体一致性审计 | 否（只读审计，差异列入人工复核） |
+| `fusion/genotyping_qc.py` | **aleph31**（`knockout_bio.py` DNA_NN4 热力学 + `genotyping_pro._oligo_thermo_ok` 阈值） | SantaLucia & Hicks 2004 NN Tm（含盐/Mg 校正）、全长反平行发夹、全长 3′-锚定自/异二聚体 QC；审计 524 行 amplicon primers | 否（Phase B 引物质控信号） |
+| `fusion/protocol_compat.py` | **wujiaqin**（`pyl_docx_vectors.py` 的 2014 说明书 U3–U6a 规则）+ **wuhaoyu**（说明书兼容启动子布局） | 逐基因比较现行 OsU6a–OsU6c 与 2014 单子叶说明书 OsU3–OsU6a 的 19/20 nt 规则差异，量化 VP-1 待确认项影响 | 否（信息性对比） |
+| `fusion/run_fusion_audit.py` | 本项目整合 | 统一 CLI：`--steps bcfd,isoform,genotyping,protocol`，输出 `fusion_audit_summary.json` 与分项 TSV | — |
+
+### 5.2 首轮本地数据审计发现（vfinal3_revision1：88 条正式 guide / 524 行引物；结果留在本地存档，不入库）
+
+- **wujiaqin bCFD 交叉审计**：对 88 条正式 guide 完成全基因组 bulge 扫描（8 线程约 631 s）——**46 pass / 30 watch / 12 fail_bulge_gate（>0.6）**，最高 bCFD 0.7828（`LOC_Os06g39906 g1`，DNA 1-nt bulge + 4 mm）；12 条 fail 分布于 10 个基因（`LOC_Os02g16680 g1`、`LOC_Os03g08460 g2`、`LOC_Os05g10620 g1`、`LOC_Os05g25770 g2`、`LOC_Os05g50310 g1`、`LOC_Os06g39906 g1`、`LOC_Os08g42400 g1/g2`、`LOC_Os09g24820 g1`、`LOC_Os12g02440 g1/g2`、`LOC_Os12g37415 g2`）。该口径与主闸门 CRISPR-Bulge ONNX 模型存在差异（bCFD 是透明扩展而非实验校准概率），仅作为**独立人工复核信号**，不替代主闸门、不自动改动正式集合；逐条明细见本地存档 `fusion_audit_vfinal3_revision1/bcfd_guide_audit.tsv`。
+- **aleph31 剪接体一致性审计**：88 条中 **4 条 RAP-DB 不一致**——
+  - `LOC_Os03g08490 g1/g2`（Chr3:4368051 / 4367991）：落在 MSU7 CDS 但位于 RAP-DB 2026 注释的内含子区；
+  - `LOC_Os09g24820 g1/g2`（Chr9:14812967 / 14812878）：位于 RAP-DB/Ensembl 注释的 UTR 而非 CDS；
+  - 另有 15 条在 Ensembl 57 中非 constitutive 或表达加权覆盖 <1（含上述 4 条），最低覆盖 0.0。以上作为**人工复核项**提交（不自动改写正式集合，不自动拒绝）。
+- **aleph31 引物热力学 QC**：524 行扩增引物中 36 行带提示——30 行 `|ΔTm_NN|>4°C`、6 行 3′-二聚体风险、0 行 Tm 超出 50–68°C；建议优先复核这些引物对（详见本地 `genotyping_qc_details.tsv`）。
+- **启动子布局兼容性对比**：44 个正式基因中，若改用 2014 说明书 `OsU3–OsU6a`，**25 个基因的 19/20 nt spacer 规则会变化**（当前 OsU6a–OsU6c 下 19 nt 共 30 条 → 说明书口径 17 条）；该数字直接量化 VP-1 协议确认的实验影响，待实验室核对实物试剂盒后决定。
+- **重要原则**：以上都是只读审计信号，**不自动修改 vfinal3_revision1 的 88 条正式 guide、Phase B 引物与状态机，不降低/放宽任何硬约束**；任何变更需人工复核并走审批/重跑流程。
+
+### 5.3 尚未并入的路线图（按优先级）
+
+1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（适配实验室 `pYLCRISPR/Cas9-MH/B` 骨架后并入）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
+2. **wujiaqin**：无缓存端到端逐字节重跑规范；将 bCFD 与 CRISPR-Bulge 三方会签作为发布前检查之一。
+3. **wuhaoyu**：4 盒载体 24 种盒序穷举优化与 `U3-U6a(-U6b-U6c)` 说明书兼容布局；按实际 pYL 说明书生成分步构建手册。
+4. **liu-112**：跨 guide 共同脱靶风险硬规则（同一残余切点 CFD≥0.2 的共享命中即拒绝组合），并入共敲/多靶点 Phase B 复核。
 
 ---
 
 ## 六、历史分支与贡献记录
 
-| 成员 | 分支 | 最后提交 | MVP 归档位置 |
-|---|---|---|---|
-| daijunwei（正式主干） | `daijunwei` / `origin/daijunwei` | `e73f731` | 已并入 `Rice-SA-TF/modules/crispr/` |
-| aleph31 | `aleph31_pro` / `origin/aleph31_pro`（另有 `aleph31`） | `df574ca` | 本地存档 `MVP代码归档\crispr_aleph31` |
-| wujiaqin | `wujiaqin` / `origin/wujiaqin` | `58cf53a` | 本地存档 `MVP代码归档\crispr_wujiaqin` |
-| wuhaoyu | `why` / `origin/why`（另有 `shitboy-wuhaoyu`） | `c5918c5` | 本地存档 `MVP代码归档\crispr_wuhaoyu` |
-| liu-112 | `liu-112` / `origin/liu-112` | `5eab0f4` | 本地存档 `MVP代码归档\crispr_liu-112` |
+| 成员 | 分支 | 最后提交 | MVP 归档位置 | 本轮已并入/参考的贡献 |
+|---|---|---|---|---|
+| daijunwei（正式主干） | `daijunwei` / `origin/daijunwei` | `e73f731` | 已并入 `Rice-SA-TF/modules/crispr/` | **主干 vfinal3_revision1**：47 基因 Phase A、全量硬约束（DeepSpCas9/CFD/Bulge/结构域/间距/BsaI 硬过滤）、状态机、Phase B、审计与 98 项测试 |
+| aleph31 | `aleph31_pro` / `origin/aleph31_pro`（另有 `aleph31`） | `df574ca` | 本地存档 `MVP代码归档\crispr_aleph31` | **已并入** `fusion/isoform.py`（RAP-DB 2026/Ensembl 57/PRJDB13649 剪接体一致性）与 `fusion/genotyping_qc.py`（SantaLucia NN Tm/发夹/3′二聚体）；完整质粒组装、CSR/CRISPRoff bulge 引擎、7 策略鲁棒性列入 5.3 路线图 |
+| wujiaqin | `wujiaqin` / `origin/wujiaqin` | `58cf53a` | 本地存档 `MVP代码归档\crispr_wujiaqin` | **已并入** `fusion/bcfd.py`（透明 bCFD bulge 全基因组扫描）与 `fusion/protocol_compat.py`（2014 说明书启动子规则来源）；无缓存端到端重跑规范列入 5.3 |
+| wuhaoyu | `why` / `origin/why`（另有 `shitboy-wuhaoyu`） | `c5918c5` | 本地存档 `MVP代码归档\crispr_wuhaoyu` | **已参考**：`protocol_compat.py` 的 2014 说明书 U3–U6a 布局口径；24 盒序优化与构建手册列入 5.3 |
+| liu-112 | `liu-112` / `origin/liu-112` | `5eab0f4` | 本地存档 `MVP代码归档\crispr_liu-112` | 跨 guide 共同脱靶硬规则列入 5.3 路线图（尚未并入代码） |
 
 各人原始结果与说明 README 已完整保存在本地存档 `Rice-SA-TF/results/09_crispr/<成员>/` 及 `MVP代码归档/` 中；Git 历史分支仍可追溯，main 工作树不再保留数据副本。
 
