@@ -1,2 +1,1 @@
-Rice-SA-TF/database/** filter=lfs diff=lfs merge=lfs -text
-Rice-SA-TF/work/tools/** filter=lfs diff=lfs merge=lfs -text
+# 本仓库 main 分支只保留方法/算法文件；数据库与实验数据仅在本地保存（见 .gitignore 与 README）
