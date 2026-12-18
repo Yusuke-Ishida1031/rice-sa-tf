@@ -641,3 +641,61 @@ def test_other_family_high_assoc_outputs_consistent():
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])
             assert row["primer_fwd"] == fwd and row["primer_rev"] == rev
+
+
+# --------------------------------------------------------------- 09 runner
+def test_crispr_runner_stage_order_and_scripts():
+    """09 阶段的依赖顺序固定，且每个阶段脚本都存在。"""
+    from runner import STAGES, select_stages
+
+    assert [s[0] for s in STAGES] == [
+        "phase_a", "phase_b", "high_assoc", "other_family",
+        "coknock_optimize", "coknock_design", "audit",
+    ]
+    for _name, script, _label in STAGES:
+        assert (ROOT / "modules" / "crispr" / script).is_file(), script
+
+    assert select_stages() == STAGES
+    started = select_stages(from_stage="coknock_optimize")
+    assert [s[0] for s in started] == ["coknock_optimize", "coknock_design", "audit"]
+    assert [s[0] for s in select_stages(only_stage="audit")] == ["audit"]
+    with pytest.raises(ValueError):
+        select_stages(only_stage="nope")
+
+
+def test_crispr_runner_reports_existing_inputs():
+    from runner import check_inputs
+
+    missing = check_inputs()
+    assert isinstance(missing, list)
+    assert missing == []
+
+
+def test_cocut_partner_counts_skip_zero_hits():
+    """计数为 0 的对称伙伴不是共切证据，不应写入 cocut_partners。"""
+    from design_targets import partner_cocut_counts
+
+    selected = [{"cocut_by_host": {"A": 2}}, {"cocut_by_host": {"A": 1, "B": 0}}]
+    assert partner_cocut_counts(selected, {"A", "B"}) == [("A", 3)]
+    assert partner_cocut_counts([{"cocut_by_host": {}}], {"A", "B"}) == []
+
+
+def test_candidate_summary_has_no_zero_count_cocut_partners():
+    out = ROOT / "results" / "09_crispr" / "candidate_summary.tsv"
+    if not out.exists():
+        pytest.skip("Phase A results absent on this branch")
+    for row in csv.DictReader(open(out, encoding="utf-8"), delimiter="\t"):
+        for part in filter(None, row["cocut_partners"].split(";")):
+            assert not part.endswith(":0"), part
+
+
+def test_run_pipeline_crispr_module_is_explicit():
+    """模块 7 接入主入口，但默认流程不自动跑（依赖 07/08 独立脚本产物）。"""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from run_pipeline import MODULES, _parse_modules
+
+    assert MODULES[7][1] == "modules.crispr.runner"
+    assert 7 not in _parse_modules(None, None)
+    assert _parse_modules("7", None) == [7]
+    assert _parse_modules(None, 7) == [7]

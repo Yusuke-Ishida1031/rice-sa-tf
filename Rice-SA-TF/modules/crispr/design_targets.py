@@ -117,6 +117,16 @@ def log(msg):
     print(f"[design_targets] {msg}", flush=True)
 
 
+def partner_cocut_counts(selected, partners):
+    """实际共切数：对称伙伴中计数为 0 的不算共切证据，不写入汇总。"""
+    out = []
+    for p in sorted(partners):
+        n = sum(s["cocut_by_host"].get(p, 0) for s in selected)
+        if n:
+            out.append((p, n))
+    return out
+
+
 def cut_site(guide_start, guide_end, strand):
     """Blunt cut 3 bp 5' of the PAM: between protospacer positions 17/18."""
     return guide_start + 16 if strand == "+" else guide_end - 16
@@ -482,9 +492,9 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR):
             if t.get("paralog_risk_exact"):
                 sel_paralog_risk = "yes"
 
-        partner_counts = sorted(
-            (p, sum(s["cocut_by_host"].get(p, 0) for s in selected))
-            for p in cocut_partners.get(locus, set()))
+        # 只登记实际发生的共切（计数 0 的对称伙伴不是共切证据）
+        partner_counts = partner_cocut_counts(
+            selected, cocut_partners.get(locus, frozenset()))
         sum_rows.append({
             "candidate": locus, "family": family, "symbol": symbol,
             "isoform": iso_used, "n_isoforms": len(isoforms),

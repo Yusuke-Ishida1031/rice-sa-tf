@@ -4,6 +4,7 @@
     python run_pipeline.py --config config/config.yaml
     python run_pipeline.py --modules 1,2,3
     python run_pipeline.py --from 4 --skip-expression
+    python run_pipeline.py --modules 7          # CRISPR 载体设计（09 阶段）
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ MODULES = {
     4: ("Module 4 表达与共表达", "modules.expression.runner"),
     5: ("Module 5 证据整合与排序", "modules.integration.runner"),
     6: ("Module 6 质控与报告", "modules.report.runner"),
+    7: ("Module 7 CRISPR 载体设计", "modules.crispr.runner"),
 }
 
 
@@ -140,7 +142,9 @@ def _parse_modules(value: str | None, from_module: int | None) -> list[int]:
         return sorted({int(x) for x in value.replace(" ", "").split(",") if x})
     if from_module:
         return [m for m in MODULES if m >= from_module]
-    return list(MODULES)
+    # 默认仍为主分析 1-6；模块 7（CRISPR）依赖 07/08 的独立脚本产物，
+    # 需显式 --modules 7 或 --from 7 才执行，避免默认流程在中途报缺文件。
+    return [m for m in MODULES if m <= 6]
 
 
 def main(argv: list[str] | None = None) -> int:

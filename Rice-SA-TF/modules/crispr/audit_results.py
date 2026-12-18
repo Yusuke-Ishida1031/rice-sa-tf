@@ -896,7 +896,14 @@ def main():
     check_base_plan_digest_note(rep, base_plan)
 
     if (COK / "vector_plan.tsv").exists():
-        check_primers(rep, gno_map, COK / "vector_plan.tsv", COK / "primers_order.tsv",
+        # 共敲载体使用 optimization/guides_optimized.tsv 的重新选靶结果，
+        # 不能沿用 Phase A 的 guides_selected（同一 guide_no 的靶点已不同）。
+        cok_guides = dict(gno_map)
+        opt_guides = COK / "optimization" / "guides_optimized.tsv"
+        if opt_guides.exists():
+            for r in read_tsv(opt_guides):
+                cok_guides[(r["candidate"], r["guide_no"])] = r
+        check_primers(rep, cok_guides, COK / "vector_plan.tsv", COK / "primers_order.tsv",
                       COK / "amplicon_primers.tsv", "coknock", is_cok=True)
     if (HA / "vector_plan.tsv").exists():
         check_primers(rep, gno_map, HA / "vector_plan.tsv", HA / "primers_order.tsv",

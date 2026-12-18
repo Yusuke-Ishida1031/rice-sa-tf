@@ -13,6 +13,7 @@ RESULT_DIRS = {
     "expression": "04_expression",
     "integration": "05_integration",
     "report": "06_report",
+    "crispr": "09_crispr",
 }
 
 
