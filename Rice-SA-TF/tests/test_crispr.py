@@ -360,7 +360,8 @@ def test_coknock_4cassette_outputs_consistent():
         assert sorted(genes.count(g) for g in set(genes)) == [2, 2]
         for gene in set(genes):
             assert {r["gene_guide_no"] for r in rows if r["candidate"] == gene} == {"1", "2"}
-        assert [r["promoter"] for r in rows] == ["OsU6a", "OsU6c", "OsU3", "OsU6b"]
+        assert [r["promoter"] for r in rows] == [
+            "OsU3", "OsU6a", "OsU6b", "OsU6c"]  # 使用说明 4.4：4 靶点排列
         assert [r["gg_pair"] for r in rows] == ["B-R/2", "2/3", "3/4", "4/B-L"]
         for row in rows:
             fwd, rev = method2_primers(row["promoter"], row["protospacer"])
@@ -389,7 +390,7 @@ def test_coknock_layout_enumerates_24_with_deterministic_tiebreak():
     # Two adjacent-block layouts tie on all biological/displacement objectives.
     # The lexicographically smaller source-index order must always win.
     assert best["source_index_order"] == "1;4;2;3"
-    tied = next(r for r in rows if r["source_index_order"] == "2;3;1;4")
+    tied = next(r for r in rows if r["source_index_order"] == "1;4;3;2")
     for key in ("n_start_base_mismatches", "gene_blocks_adjacent", "total_displacement"):
         assert best[key] == tied[key]
     assert best["n_start_base_mismatches"] == 4
@@ -401,7 +402,7 @@ def test_coknock_layout_enumerates_24_with_deterministic_tiebreak():
     assert ordered == [cassettes[i] for i in source]
     assert {(r["candidate"], r["guide_no"], r["protospacer"]) for r in ordered} == {
         (r["candidate"], r["guide_no"], r["protospacer"]) for r in cassettes}
-    assert [r["promoter"] for r in records] == ["OsU6a", "OsU6c", "OsU3", "OsU6b"]
+    assert [r["promoter"] for r in records] == ["OsU3", "OsU6a", "OsU6b", "OsU6c"]
     assert [(a, b) for a, b, _ in gg] == [("B-R", "2"), ("2", "3"),
                                           ("3", "4"), ("4", "B-L")]
     for rec, meta in zip(records, ordered):
@@ -452,6 +453,31 @@ def test_coknock_layout_candidates_match_final_plan():
         assert int(summary["n_layout_candidates"]) == 24
         assert int(summary["n_start_base_matches"]) == expected_matches[vid]
         assert int(summary["n_start_base_mismatches"]) == 4 - expected_matches[vid]
+        assert [r["promoter"] for r in final] == ["OsU3", "OsU6a", "OsU6b", "OsU6c"]
+
+
+def test_coknock_build_protocol_matches_plan():
+    """构建手册须按 pYLCRISPR/Cas9-MH/B 使用说明给出可操作步骤。"""
+    from constants import CASSETTE_AMPLICON_BP, PRIMER_PGS, PRIMER_PPS
+
+    out = ROOT / "results" / "09_crispr" / "coknock_4cassette"
+    path = out / "vector_build_protocol.md"
+    if not path.exists():
+        pytest.skip("co-knockout protocol absent on this branch")
+    text = path.read_text(encoding="utf-8")
+    for vid in ("COK01", "COK02"):
+        assert f"# {vid}（" in text
+    for key in ("OsU3—OsU6a—OsU6b—OsU6c", "边切边连", "BsaI", "35 U",
+                "DH10B", "AscI", "U6c", "PAGE"):
+        assert key in text
+    assert PRIMER_PPS["B-R"] in text and PRIMER_PGS["B-L"] in text
+    assert "564/534" in text and "629/599" in text and "515/485" in text
+    before, after = CASSETTE_AMPLICON_BP["OsU6c"]
+    assert f"{before}/{after}" in text
+    plan = list(csv.DictReader(open(out / "vector_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    for row in plan:
+        assert row["primer_fwd"] in text and row["primer_rev"] in text
 
 
 def test_coknock_joint_selection_uses_residual_not_total_cfd():

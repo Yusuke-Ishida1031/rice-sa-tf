@@ -122,3 +122,18 @@ def golden_gate_pairings(n_cassettes):
 # SpeI and MluI sites introduced between cassettes (Zeng 2018, Table 2 note):
 # used for diagnostic digestion of assembled binary vectors
 DIAG_SITES = {"SpeI": "ACTAGT", "MluI": "ACGCGT"}
+
+# 4 靶点表达盒的启动子排列：pYLCRISPR/Cas9-MH/B 使用说明（刘耀光实验室 2014）4.4：
+# 1 靶点 U3；2 靶点 U3-U6a；3 靶点 U3-U6a-U6b；4 靶点 U3-U6a-U6b-U6c。
+# 启动子轮换顺序固定后，盒序优化只调整哪个转录本占哪个位置，不再改动启动子序列。
+PROMOTER_LAYOUT_4 = ["OsU3", "OsU6a", "OsU6b", "OsU6c"]
+
+# 各启动子 gRNA 表达盒扩增长度（bp）：BsaI 切前/切后，见使用说明 4.6(b)。
+# 原文 U6c 记为 924 bp(984 bp)，切后不应长于切前，按 BsaI 切除 30 bp 计为 894。
+CASSETTE_AMPLICON_BP = {
+    "OsU3": (564, 534),
+    "OsU6a": (629, 599),
+    "OsU6b": (515, 485),
+    "OsU6c": (924, 894),
+}
+

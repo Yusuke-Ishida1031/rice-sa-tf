@@ -38,8 +38,8 @@ sys.path.insert(0, str(ROOT / "modules" / "crispr"))
 
 from cfd import cfd_score  # noqa: E402
 from constants import (  # noqa: E402
-    PROMOTER_START_BASE, SGRNA_SCAFFOLD_76, SGRNA_TERMINATOR,
-    golden_gate_pairings,
+    PROMOTER_LAYOUT_4, PROMOTER_START_BASE, SGRNA_SCAFFOLD_76,
+    SGRNA_TERMINATOR, golden_gate_pairings,
 )
 from design_coknock import _vector_digest  # noqa: E402
 from design_targets import GeneIndex, host_region  # noqa: E402
@@ -378,7 +378,7 @@ def check_primers(rep, guides_map, plan_path, order_path, amp_path, label,
     for vid, rows in vectors.items():
         rows.sort(key=lambda r: int(r["cassette_no"]))
         n = len(rows)
-        exp_prom = (["OsU6a", "OsU6c", "OsU3", "OsU6b"] if n == 4
+        exp_prom = (list(PROMOTER_LAYOUT_4) if n == 4
                     else ["OsU6a", "OsU6c"])
         exp_gg = [f"{a}/{b}" for a, b, _ in golden_gate_pairings(n)]
         if [r["promoter"] for r in rows] != exp_prom:

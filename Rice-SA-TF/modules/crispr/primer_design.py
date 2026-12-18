@@ -73,14 +73,18 @@ def assign_promoters(n_guides):
     return [PROMOTER_CYCLE[i % len(PROMOTER_CYCLE)] for i in range(n_guides)]
 
 
-def cassette_plan(guides, method="method2"):
+def cassette_plan(guides, method="method2", promoters=None):
     """Per-guide cassette records for one vector.
 
     guides: [(guide_no, protospacer)] in array order.
+    promoters: optional fixed promoter sequence; default is the round-robin
+    PROMOTER_CYCLE. Four-cassette vectors pass PROMOTER_LAYOUT_4.
     Returns (records, gg_pairs): records carry primer names in the Zeng 2018
     convention; gg_pairs is the Table-3 pairing for the array size.
     """
-    promoters = assign_promoters(len(guides))
+    promoters = list(promoters) if promoters else assign_promoters(len(guides))
+    if len(promoters) != len(guides):
+        raise ValueError("promoter layout length must match the guide count")
     records = []
     for (no, ps), prom in zip(guides, promoters):
         g_fwd, g_rev = method2_primers(prom, ps)
