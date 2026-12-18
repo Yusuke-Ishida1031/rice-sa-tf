@@ -2,7 +2,7 @@
 
 本仓库是「基于启动子 motif 反向筛选水稻 SA 合成通路候选转录因子」项目的 **方法与算法代码库**，核心任务是对候选 SA-TF 进行 CRISPR/Cas9 敲除靶点（guide）设计、T0 判型引物设计与 pYLCRISPR/Cas9 载体组装方案设计。
 
-**当前版本（2026-12-19）：`vfinal3_revision1` 主干 + fusion audit 增强层**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件，见第一、五节）。
+**当前版本（2026-12-19 定稿）：`vfinal3_revision1` 主干 + fusion audit 增强层 + `vfinal4_final` 最终决策包**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件；全部计算侧待决策项已关闭，正式集合仍为 44 基因 / 88 条 guide，见第一、五节）。
 
 > **main 分支定位（2026-12-19 起）**
 >
@@ -50,8 +50,8 @@
 - **结构与剪接体约束**：Pfam/InterPro 蛋白空间合并结构域；`cov_mode=prefer` 覆盖全部注释异构体；严格域内优先，不为凑满矩阵而放行域外候选。
 - **BsaI 硬过滤（vfinal3_revision1 P0）**：同时检查正向 `GGTCTC` 与反向互补 `GAGACC`，覆盖 protospacer、19/20 nt 表达 spacer、四种启动子（OsU3/OsU6a/OsU6b/OsU6c）的 promoter|spacer 跨边界、spacer+scaffold+terminator 与最终表达盒；命中即淘汰并逐条留痕。
 - **其他**：GC/多聚 T/与 scaffold 配对等坏靶规则；每条基因 2 条 guide 且切点间距 ≥50 bp；6 条已批准替换经 13 项复核通过。
-- **状态机**：94 槽位结果 `approved=86 / conditional=3 / review_required=3 / no_valid_design=2`；基因级 `approved=41 / conditional=3 / review_required=2 / no_valid_design=1`；**正式 Phase B 纳入 44 基因 / 88 条 guide**；全部槽位 `recipient_validation_status=recipient_validation_pending`。
-- **未纳入基因**：`LOC_Os02g45054`（no_valid_design，域内候选脱靶超阈，不放宽）、`LOC_Os03g20310`（g2 review_required，49 bp 间距替代被拒）、`LOC_Os11g02480`（review_required，旁系风险未解决）。
+- **状态机（vfinal3_revision1 原状态，最终决策见下）**：94 槽位结果 `approved=86 / conditional=3 / review_required=3 / no_valid_design=2`；基因级 `approved=41 / conditional=3 / review_required=2 / no_valid_design=1`；**正式 Phase B 纳入 44 基因 / 88 条 guide**；全部槽位 `recipient_validation_status=recipient_validation_pending`。
+- **未纳入基因（最终）**：`LOC_Os02g45054`（no_valid_design）、`LOC_Os03g20310`（无合格配对，最终排除）、`LOC_Os11g02480`（旁系风险/域外，最终排除），详见下方最终决策。
 
 ### Phase B：引物与载体组装方案
 
@@ -59,12 +59,19 @@
 - T0 判型扩增/测序引物（每靶点多对备选 + 内部测序引物）、菌落 PCR 与酶切鉴定方案、载体构建表。
 - 在该配置下最近一次全量运行产出（结果文件仅本地存档，不入仓库）：`build_plan.tsv` 88 行、`primers_order.tsv` 457 行、`amplicon_primers.tsv` 524 行；Phase B 审计 17 项检查 0 FAIL，文件一致性 7 PASS，正式纳入对账 10 PASS，载体兼容性 7 PASS（含 `protocol_confirmation_pending` 待确认清单）。
 
-### 已明确保留的未决/待确认项
+### 最终决策（2026-12-19 定稿，`vfinal4_final`；本地存档含完整决策台账 D01–D17）
 
-- 3 个 `review_required` 槽位（`LOC_Os03g20310 g2`、`LOC_Os11g02480 g1/g2`）的人工终审；
-- `LOC_Os02g45054` 维持 `no_valid_design`，不降低脱靶阈值；
-- 载体协议 7 项 `protocol_confirmation_pending`（OsU6a→OsU6c 启动子组合、实际 pYL 质粒版本、SP-L1/L2/R 与说明书 SP1/SP2 对应、U6c 末位测序、菌落 PCR、诊断酶切、BsaI 活性检测）；
-- 受体材料序列验证全部 `recipient_validation_pending`；功能/表型判断为注释推断，未经湿实验验证。
+- **3 个待决基因最终排除为 `no_valid_design`**：
+  - `LOC_Os03g20310`（OsTGA3）：无同时满足严格域内 + 间距 ≥50 bp + 可接受活性的配对；49 bp 间距替代与低活性域内替代均不接受，整基因排除；
+  - `LOC_Os11g02480`（OsWRKY46）：fallback guide 均域外，`AACAGCAGCTCAAAGATCGT` 对 `LOC_Os12g02420` 存在旁系 1-mismatch + 高风险 bulge，整基因排除；
+  - `LOC_Os02g45054`（OsIDD4/SID1）：维持 `no_valid_design`，0.7 阈值不降低。
+  - 最终状态：94 槽位 = **approved 85 / conditional 3 / no_valid_design 6**；47 基因 = **approved 41 / conditional 3 / no_valid_design 3**；**0 个 `review_required`**；正式 Phase B 仍为 **44 基因 / 88 条 guide**（与 vfinal3_revision1 逐字节一致）。
+- **3 个 `conditional` 槽位**（`LOC_Os02g03960 g2`、`LOC_Os11g02520 g2`、`LOC_Os12g02440 g2`）保留为已纳入 Phase B 的辅助设计，条件标注不变。
+- **载体/引物协议统一按 2018 发布版协议 + 项目现行约定**：2 盒 `OsU6a(LacZ)—OsU6c`、4 盒 `OsU6a→OsU6c→OsU3→OsU6b`；Pps/Pgs（2018 Table 2/3）、SP-L1/L2/R、菌落 PCR、MluI/SpeI（2018 亦允许 AscI）均按现行流程；不采用 2014-07-05 旧讲义 `U3—U6a`；VP-1/3/4/5/6 关闭，VP-7（BsaI 活性检测）保留为湿实验前置 SOP。
+- **无骨架文件**：无法完成物理质粒版本核对与环状质粒模拟组装；D07 保留为湿实验前按实际质粒核对项，其余计算设计不受影响。
+- **fusion audit 发现处理（只读信号，不改正式集合，均记入 T0 优先 watchlist）**：bCFD 12 条 >0.6（10 基因，最高 0.7828）/ 30 watch 保留原正式集，bCFD 未校准不新增硬门控（D13）；RAP-DB 4 条 discordant（`LOC_Os03g08490 g1/g2`、`LOC_Os09g24820 g1/g2`）按 MSU7 主注释保留并列为 T0 优先验证（D14）；36 行引物热力学提示保留现有引物、列为下单前优先核对（D15）。
+- **受体材料验证**：所有槽位继续保留 `recipient_validation_pending`（无受体材料序列，不能以参考基因组代替）；功能/表型为注释层面推断，需湿实验验证。
+- **无需重跑 Phase A/B**：最终决策未改变 44/88 正式集合与 Phase B 引物；已重跑 fusion audit 与全量测试（74 passed / 30 skipped）。
 
 ---
 
