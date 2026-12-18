@@ -146,9 +146,12 @@ class OffTargetIndex:
         variants = np.unique(np.fromiter(
             (c for c in _iter_seed_variants(seed)), dtype=np.uint64))
         cand_blocks = []
+        shift = np.uint64(_BITS_SEED)
+        one = np.uint64(1)
         for v in variants:
-            lo = np.searchsorted(self.index, v << _BITS_SEED, side="left")
-            hi = np.searchsorted(self.index, (v + 1) << _BITS_SEED, side="left")
+            v = np.uint64(v)
+            lo = np.searchsorted(self.index, v << shift, side="left")
+            hi = np.searchsorted(self.index, (v + one) << shift, side="left")
             if hi > lo:
                 cand_blocks.append(self.index[lo:hi])
         if not cand_blocks:
