@@ -36,6 +36,9 @@ from on_target import (                        # noqa: E402
     _tm_staluc, featurize, N_FEAT,
 )
 from design_targets import selection_sort_key  # noqa: E402
+from bsai_filter import (                      # noqa: E402
+    BSAI_FWD, BSAI_REV, check_candidate, find_sites, spacer_of,
+)
 
 
 # ------------------------------------------------- iteration ranking keys
@@ -933,6 +936,664 @@ def test_changed_slot_review_outputs():
     assert any(r["new_domain_edge_status"] == "strict_inside" for r in changed)
     assert any(r["new_domain_edge_status"] == "within_30bp_window" for r in changed)
     assert all(r["why_non_domain"] for r in non_dom)
+
+
+def test_vfinal3_status_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseA_vfinal3"
+    if not (base / "vfinal3_gene_status.tsv").exists():
+        pytest.skip("vfinal3 status outputs not generated")
+    genes = list(csv.DictReader(open(base / "vfinal3_gene_status.tsv",
+                                     encoding="utf-8"), delimiter="\t"))
+    slots = list(csv.DictReader(open(base / "vfinal3_slot_status.tsv",
+                                     encoding="utf-8"), delimiter="\t"))
+    formal = list(csv.DictReader(open(base / "vfinal3_guides_formal.tsv",
+                                      encoding="utf-8"), delimiter="\t"))
+    assert len(genes) == 47 and len(slots) == 94
+    gmap = {r["locus"]: r for r in genes}
+    assert gmap["LOC_Os02g45054"]["gene_status"] == "no_valid_design"
+    assert gmap["LOC_Os11g02480"]["gene_status"] == "review_required"
+    for loc in ("LOC_Os01g53040", "LOC_Os03g08460",
+                "LOC_Os03g20310", "LOC_Os09g24820"):
+        assert gmap[loc]["gene_status"] == "review_required"
+    smap = {(r["locus"], r["guide_no"]): r for r in slots}
+    for k in (("LOC_Os01g53040", "2"), ("LOC_Os03g08460", "1"),
+              ("LOC_Os03g20310", "2"), ("LOC_Os09g24820", "2"),
+              ("LOC_Os11g02480", "1"), ("LOC_Os11g02480", "2")):
+        assert smap[k]["slot_status"] == "review_required"
+    for k in (("LOC_Os02g03960", "2"), ("LOC_Os11g02520", "2"),
+              ("LOC_Os12g02440", "2")):
+        assert smap[k]["slot_status"] == "conditional"
+    assert all(r["design_status"] in ("approved", "conditional") for r in formal)
+    assert all(r["recipient_validation_status"] ==
+               "recipient_validation_pending" for r in slots)
+    assert len(formal) == 82 and len({r["candidate"] for r in formal}) == 41
+    formal_loci = {r["candidate"] for r in formal}
+    assert "LOC_Os02g45054" not in formal_loci
+    assert "LOC_Os11g02480" not in formal_loci
+    for loc in ("LOC_Os01g53040", "LOC_Os03g08460",
+                "LOC_Os03g20310", "LOC_Os09g24820"):
+        assert loc not in formal_loci
+    for loc in ("LOC_Os02g03960", "LOC_Os11g02520", "LOC_Os12g02440"):
+        assert loc in formal_loci
+    assert all(r["recipient_validation_status"] ==
+               "recipient_validation_pending" for r in genes)
+    assert all(r["gene_status"] in ("approved", "conditional",
+                                    "review_required", "no_valid_design")
+               for r in genes)
+    assert (base / "boundary_window_review.tsv").exists()
+    assert (base / "boundary_window_alternatives_summary.tsv").exists()
+    assert (base / "LOC_Os11g02480_candidate_review.tsv").exists()
+    assert (base / "LOC_Os11g02480_candidate_risk_summary.txt").exists()
+    assert (base / "LOC_Os11g02480_candidate_risk_review.tsv").exists()
+    assert (base / "LOC_Os11g02480_in_domain_pair_check.txt").exists()
+    assert (base / "LOC_Os02g45054_alternatives_review.tsv").exists()
+    assert (base / "special_gene_review_summary.txt").exists()
+    # 02g45054: every in_domain=yes candidate must exceed the 0.7 screen cap
+    alt02 = list(csv.DictReader(open(
+        base / "LOC_Os02g45054_alternatives_review.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    flag02 = [r for r in alt02 if r["in_domain_flag"] == "yes"]
+    assert len(flag02) == 16
+    assert all(float(r["off_max_cfd_screen"]) > 0.7 for r in flag02)
+    # 11g02480: no valid strict in-domain candidate under constraints
+    alt11 = list(csv.DictReader(open(
+        base / "LOC_Os11g02480_alternatives_review.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert all(r["valid_in_domain_candidate_under_constraints"] == "no"
+               for r in alt11)
+    # AACAG candidate remains hold; genome match verified
+    cand = list(csv.DictReader(open(
+        base / "LOC_Os11g02480_candidate_review.tsv", encoding="utf-8"),
+        delimiter="\t"))[0]
+    assert cand["protospacer"] == "AACAGCAGCTCAAAGATCGT"
+    assert cand["genome_protospacer_match"] == "yes"
+    assert cand["genome_pam_match"] == "yes"
+    assert cand["bulge_gate"] == "review"
+
+
+def test_vfinal3_phaseB_and_review_outputs():
+    base = ROOT / "results" / "09_crispr" / "phaseB_vfinal3"
+    if not (base / "build_plan.tsv").exists():
+        pytest.skip("vfinal3 Phase B outputs not generated")
+    plan = list(csv.DictReader(open(base / "build_plan.tsv", encoding="utf-8"),
+                               delimiter="\t"))
+    assert len(plan) == 82 and len({r["candidate"] for r in plan}) == 41
+    audit = ROOT / "results" / "09_crispr" / "phaseB_vfinal3_audit" / \
+        "audit_summary.tsv"
+    if audit.exists():
+        rows = list(csv.DictReader(open(audit, encoding="utf-8"),
+                                   delimiter="\t"))
+        assert all(r["status"] != "FAIL" for r in rows)
+    rev = ROOT / "results" / "09_crispr" / "phaseB_vfinal3_review"
+    if (rev / "vfinal3_vs_vfinal2_slot_changes.tsv").exists():
+        sc = list(csv.DictReader(open(
+            rev / "vfinal3_vs_vfinal2_slot_changes.tsv", encoding="utf-8"),
+            delimiter="\t"))
+        assert len(sc) == 94
+        assert (rev / "recipient_validation_targets.tsv").exists()
+        assert (rev / "VFINAL3_SUMMARY.txt").exists()
+
+
+def test_frozen_history_unchanged():
+    import subprocess
+    top = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--show-toplevel"],
+        capture_output=True, text=True)
+    if top.returncode != 0:
+        pytest.skip("git metadata not available")
+    frozen = [
+        "results/09_crispr/opt/vfinal",
+        "results/09_crispr/opt/vfinal2",
+        "results/09_crispr/opt/vfinal2_domainfix_check",
+        "results/09_crispr/phaseB_vfinal2",
+        "results/09_crispr/phaseB_vfinal2_audit",
+        "results/09_crispr/phaseB_vfinal2_review",
+        "results/09_crispr/phaseB_vfinal2_review_corrected",
+        "results/09_crispr/phaseB_vfinal2_revision",
+        "results/09_crispr/phaseB_vfinal2_revision_audit",
+        "results/09_crispr/phaseA_domain_fix_audit",
+        "results/09_crispr/phaseA_changed_slot_review",
+    ]
+    res = subprocess.run(
+        ["git", "-C", str(ROOT), "status", "--porcelain", "--", *frozen],
+        capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "", res.stdout
+
+
+def test_vfinal3_provenance_and_correspondence():
+    import hashlib
+    base = ROOT / "results" / "09_crispr"
+    pa = base / "phaseA_vfinal3"
+    man = pa / "file_manifest.tsv"
+    if not man.exists():
+        pytest.skip("vfinal3 provenance manifest not generated")
+    rows = list(csv.DictReader(open(man, encoding="utf-8"), delimiter="\t"))
+    assert len(rows) > 20
+    for r in rows:
+        p = ROOT / r["file"]
+        assert p.exists(), r["file"]
+        if str(r["file"]).replace("\\", "/").startswith("results/"):
+            # delivered result files must be byte-identical to the recorded
+            # manifest (historical freeze); module scripts may keep evolving
+            # in later revisions (vfinal3_revision1), so only their presence
+            # is asserted here
+            assert hashlib.md5(p.read_bytes()).hexdigest() == r["md5"], r["file"]
+    assert (pa / "version_info.txt").exists()
+    assert (pa / "LOC_Os11g02480_candidate_risk_summary.txt").exists()
+    assert (pa / "LOC_Os11g02480_candidate_risk_review.tsv").exists()
+    assert (pa / "LOC_Os02g45054_alternatives_review.tsv").exists()
+    formal = list(csv.DictReader(open(
+        pa / "formal_guides" / "guides_selected.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    plan = list(csv.DictReader(open(
+        base / "phaseB_vfinal3" / "build_plan.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    amp = list(csv.DictReader(open(
+        base / "phaseB_vfinal3" / "amplicon_primers.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    fkeys = {(r["candidate"], r["guide_no"]) for r in formal}
+    pkeys = {(r["candidate"], r["cassette_no"]) for r in plan}
+    akeys = {(r["candidate"], r["guide_no"]) for r in amp}
+    assert fkeys == pkeys and akeys <= fkeys
+    rev = base / "phaseB_vfinal3_review"
+    assert len(list(csv.DictReader(open(
+        rev / "recipient_validation_targets.tsv", encoding="utf-8"),
+        delimiter="\t"))) == len(formal)
+    assert len(list(csv.DictReader(open(
+        rev / "recipient_dual_guide_intervals.tsv", encoding="utf-8"),
+        delimiter="\t"))) == 41
+    assert len(list(csv.DictReader(open(
+        rev / "pair_deletion_cds_review_vfinal3.tsv", encoding="utf-8"),
+        delimiter="\t"))) == 41
+
+
+def test_vfinal3_inclusion_reconciliation():
+    pa = ROOT / "results" / "09_crispr" / "phaseA_vfinal3"
+    rec_p = pa / "vfinal3_formal_inclusion_reconciliation.tsv"
+    if not rec_p.exists():
+        pytest.skip("vfinal3 inclusion reconciliation not generated")
+    rows = list(csv.DictReader(open(rec_p, encoding="utf-8"), delimiter="\t"))
+    checks = list(csv.DictReader(open(
+        pa / "vfinal3_inclusion_reconciliation_checks.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(rows) == 47
+    required = {"gene_id", "g1_status", "g2_status", "gene_status",
+                "formal_included", "exclusion_reason", "phaseB_guide_count"}
+    assert required <= set(rows[0].keys())
+    formal = [r for r in rows if r["formal_included"] == "yes"]
+    excl = [r for r in rows if r["formal_included"] == "no"]
+    assert len(formal) == 41 and len(excl) == 6
+    assert sum(int(r["phaseB_guide_count"]) for r in rows) == 82
+    assert all(int(r["phaseB_guide_count"]) == 2 for r in formal)
+    assert all(int(r["phaseB_guide_count"]) == 0 for r in excl)
+    assert all(r["exclusion_reason"] for r in excl)
+    assert all(not r["exclusion_reason"] for r in formal)
+    boundary = {"LOC_Os01g53040", "LOC_Os03g08460",
+                "LOC_Os03g20310", "LOC_Os09g24820"}
+    assert boundary <= {r["gene_id"] for r in excl}
+    assert all(int(r["phaseB_guide_count"]) == 0 for r in rows
+               if r["gene_id"] in boundary)
+    assert len(checks) == 8 and all(c["status"] == "PASS" for c in checks)
+    g09 = next(r for r in rows if r["gene_id"] == "LOC_Os09g25070")
+    assert g09["formal_included"] == "yes"
+    assert "BsaI" in g09["construct_compatibility_note"]
+
+
+def test_vfinal3_manual_review_outputs():
+    pa = ROOT / "results" / "09_crispr" / "phaseA_vfinal3"
+    mr = pa / "manual_review"
+    if not (mr / "manual_review_decisions.tsv").exists():
+        pytest.skip("vfinal3 manual review outputs not generated")
+    dec = list(csv.DictReader(open(mr / "manual_review_decisions.tsv",
+                                   encoding="utf-8"), delimiter="\t"))
+    dmap = {r["item_id"]: r for r in dec}
+    assert dmap["boundary_LOC_Os03g20310_g2"]["recommended_decision"] == \
+        "decided_keep_review_required"
+    for item in ("boundary_LOC_Os01g53040_g2", "boundary_LOC_Os03g08460_g1",
+                 "boundary_LOC_Os09g24820_g2"):
+        assert dmap[item]["decision_status"] == "recommended_pending_user_approval"
+    b = {(r["locus"], r["slot_guide_no"]): r for r in csv.DictReader(open(
+        mr / "boundary_slot_decision_package.tsv", encoding="utf-8"),
+        delimiter="\t")}
+    assert len(b) == 4
+    assert b[("LOC_Os03g20310", "2")]["decision"] == "decided_keep_review_required"
+    assert b[("LOC_Os03g20310", "2")]["recommended_candidate"] == ""
+    for k in (("LOC_Os01g53040", "2"), ("LOC_Os03g08460", "1"),
+              ("LOC_Os09g24820", "2")):
+        assert b[k]["decision"] == "recommend_replace_pending_user_approval"
+        assert b[k]["n_passing_all_checks"] != "0"
+    ver = list(csv.DictReader(open(
+        mr / "alternatives_exact_verification.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(ver) >= 20
+    for r in ver:
+        assert r["passes_all_checks"] in ("yes", "no")
+        if r["passes_all_checks"] == "yes":
+            assert float(r["off_max_cfd_exact"]) <= 0.6
+            assert r["bulge_gate"] == "pass"
+            assert int(r["cut_spacing_to_partner_bp"]) >= 50
+            assert abs(float(r["coverage"]) - 1.0) < 1e-9
+    prop = list(csv.DictReader(open(
+        mr / "conditional_window_replacement_proposal.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(prop) == 2
+    for r in prop:
+        assert r["passes_all_checks"] == "yes"
+        assert r["proposed_bulge_gate"] == "pass"
+        assert float(r["proposed_off_max_cfd_exact"]) <= 0.6
+        assert int(r["proposed_spacing_bp"]) >= 50
+        assert abs(float(r["proposed_coverage"]) - 1.0) < 1e-9
+        assert "GGTCTC" not in r["proposed_protospacer"]
+        assert "GAGACC" not in r["proposed_protospacer"]
+    para = list(csv.DictReader(open(
+        mr / "LOC_Os11g02480_paralog_cocut_assessment.tsv", encoding="utf-8"),
+        delimiter="\t"))[0]
+    assert para["paralog_locus"] == "LOC_Os12g02420"
+    assert para["is_cocut_partner"] == "no"
+    assert abs(float(para["paralog_identity"]) - 0.969) < 1e-6
+    assert float(para["exact_top_hit_cfd"]) <= 0.6
+    assert para["bulge_top_prob"] == "0.9999"
+    assert dmap["LOC_Os11g02480_g1_g2_AACAG"]["recommended_decision"] == \
+        "keep_review_required_do_not_accept_AACAG"
+    assert dmap["LOC_Os02g45054"]["recommended_decision"] == "keep_no_valid_design"
+    # formal vfinal3 outputs were not auto-changed by the manual review package
+    genes = list(csv.DictReader(open(
+        pa / "vfinal3_gene_status.tsv", encoding="utf-8"), delimiter="\t"))
+    assert sum(1 for r in genes if r["phaseB_included"] == "yes") == 41
+    formal = list(csv.DictReader(open(
+        pa / "formal_guides" / "guides_selected.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(formal) == 82
+    assert any(r["candidate"] == "LOC_Os09g25070" and r["guide_no"] == "2"
+               and r["protospacer"] == "AGGCGGAGACCGTGAAGGAT" for r in formal)
+
+
+def test_vfinal3_vector_compat_and_bsai_blocker():
+    pa = ROOT / "results" / "09_crispr" / "phaseA_vfinal3"
+    vc = pa / "vector_protocol_compatibility_checks.tsv"
+    if not vc.exists():
+        pytest.skip("vector compatibility checks not generated")
+    checks = {r["check_id"]: r for r in csv.DictReader(open(
+        vc, encoding="utf-8"), delimiter="\t")}
+    assert checks["VEC-01"]["status"] == "FAIL"
+    assert "LOC_Os09g25070 g2" in checks["VEC-01"]["detail"]
+    for cid in ("VEC-02", "VEC-03", "VEC-04", "VEC-05", "VEC-06", "VEC-07"):
+        assert checks[cid]["status"] == "PASS"
+    audit = {r["scope"]: r for r in csv.DictReader(open(
+        pa / "construct_compat_audit.tsv", encoding="utf-8"), delimiter="\t")}
+    assert audit["vfinal3_formal_82"]["n_with_internal_bsai"] == "1"
+    assert "LOC_Os09g25070 g2" in audit["vfinal3_formal_82"]["hits"]
+    assert audit["vfinal2_selected_94"]["n_with_internal_bsai"] == "0"
+    prop = list(csv.DictReader(open(
+        pa / "LOC_Os09g25070_g2_replacement_proposal.tsv", encoding="utf-8"),
+        delimiter="\t"))
+    assert len(prop) >= 5
+    rec = [r for r in prop if r["recommended"] == "yes"]
+    assert len(rec) == 1
+    r0 = rec[0]
+    assert r0["passes_all_checks"] == "yes"
+    assert r0["candidate_bsai_free"] == "yes"
+    assert float(r0["candidate_off_max_cfd_exact"]) <= 0.6
+    assert r0["candidate_bulge_gate"] == "pass"
+    assert int(r0["candidate_spacing_to_partner_bp"]) >= 50
+    assert abs(float(r0["candidate_coverage"]) - 1.0) < 1e-9
+    mr = pa / "manual_review"
+    dec = {r["item_id"]: r for r in csv.DictReader(open(
+        mr / "manual_review_decisions.tsv", encoding="utf-8"), delimiter="\t")}
+    assert dec["construct_BsaI_LOC_Os09g25070_g2"]["decision_status"] == \
+        "blocking_issue_pending_user_approval"
+    prev = mr / "proposed_phaseB_preview" / "build_plan.tsv"
+    assert prev.exists()
+    assert len(list(csv.DictReader(open(prev, encoding="utf-8"),
+                                   delimiter="\t"))) == 82
+
+
+# =====================================================================
+# vfinal3_revision1: internal BsaI hard filter (P0) + pinned replacements
+# =====================================================================
+APPROVED_REPLACEMENTS = {
+    ("LOC_Os09g25070", "2"): "CCATTGGTACCCATCCTTCA",
+    ("LOC_Os01g53040", "2"): "TCAAAGGCTCACCCTTTCCA",
+    ("LOC_Os03g08460", "1"): "TGAGCCTCGCGCCCTTGCCG",
+    ("LOC_Os09g24820", "2"): "TGGTGCCGCGACATCGGCGT",
+    ("LOC_Os07g40570", "2"): "CTGGATAGACCTACTGATGA",
+    ("LOC_Os08g43090", "2"): "TGTCAACTGTGCTGAGAGTG",
+}
+R1_BASE = ROOT / "results" / "09_crispr"
+R1_OPT = R1_BASE / "opt" / "vfinal3_revision1"
+R1_PA = R1_BASE / "phaseA_vfinal3_revision1"
+R1_PB = R1_BASE / "phaseB_vfinal3_revision1"
+R1_AUDIT = R1_BASE / "phaseB_vfinal3_revision1_audit"
+R1_REVIEW = R1_BASE / "phaseB_vfinal3_revision1_review"
+
+
+# ------------------------------------------------- BsaI filter unit tests
+def test_bsai_site_detection_both_directions():
+    assert BSAI_REV == revcomp(BSAI_FWD)
+    sites = find_sites("AGGTCTCGGCGGCGGCGGC")
+    assert [(p, d) for p, d, _m in sites] == [(1, "fwd")]
+    sites = find_sites("TTGAGACCGGCGGCGGCGGC")
+    assert [(p, d) for p, d, _m in sites] == [(2, "rev")]
+    # overlapping duplicates are all reported
+    assert [p for p, _d, _m in find_sites("GGTCTCGGTCTCGGCGGCGG")] == [0, 6]
+
+
+def test_bsai_spacer_rules_19_20nt():
+    # U6 promoters want G at +1: rule ok -> 19-nt expressed spacer ps[1:]
+    assert spacer_of("OsU6a", "GAAAGGTTTCCCTCGACGGA") == "AAAGGTTTCCCTCGACGGA"
+    assert len(spacer_of("OsU6a", "GAAAGGTTTCCCTCGACGGA")) == 19
+    # mismatch -> full 20-nt protospacer is the expressed spacer
+    assert spacer_of("OsU6a", "CAAAGGTTTCCCTCGACGGA") == "CAAAGGTTTCCCTCGACGGA"
+    assert len(spacer_of("OsU6a", "CAAAGGTTTCCCTCGACGGA")) == 20
+    # U3 wants A
+    assert spacer_of("OsU3", "AAAAGGTTTCCCTCGACGGA") == "AAAGGTTTCCCTCGACGGA"
+    assert spacer_of("OsU3", "GAAAGGTTTCCCTCGACGGA") == "GAAAGGTTTCCCTCGACGGA"
+
+
+def test_bsai_site_in_19nt_expressed_spacer_detected():
+    # rule-ok under U6 (starts G); the 19-nt expressed spacer carries GGTCTC
+    ps = "GGGTCTCGGCGGCGGCGGC"
+    res = check_candidate(ps)
+    assert res["excluded"] is True
+    assert res["hit"] == "fwd"
+    assert res["ps_n_sites"] == 1
+    assert "spacer19" in res["regions_hit"]
+
+
+def test_bsai_protospacer_vs_expressed_spacer_inconsistency():
+    # rule-ok: the promoter supplies ps[0] (G); the 19-nt expressed spacer
+    # alone is site-free but the transcript/construct still carries the site
+    ps = "GGTCTCGGCGGCGGCGGCG"
+    res = check_candidate(ps)
+    assert res["excluded"] is True
+    # the 19-nt expressed spacer alone carries only the 5-nt motif GTCTC
+    # (the 6th base is promoter-supplied), but the full protospacer still
+    # contains the site -> excluded; junction/cassette regions built from
+    # the 20-nt spacer variant (OsU3 mismatch rule) and the OsU6c promoter
+    # junction carry the site as well
+    assert res["ps_n_sites"] == 1
+    assert "junction_OsU6c" in res["regions_hit"]
+    assert "cassette_OsU3" in res["regions_hit"]
+    assert "junction_OsU3" in res["regions_hit"]
+
+
+def test_bsai_reverse_complement_site_detected():
+    ps = "TTGAGACCTTCCGGCGGCGG"
+    res = check_candidate(ps)
+    assert res["excluded"] is True
+    assert res["hit"] == "rev"
+    assert res["ps_rev_n"] == 1 and res["ps_fwd_n"] == 0
+
+
+def test_bsai_clean_candidate_and_approved_replacements():
+    for _k, ps in APPROVED_REPLACEMENTS.items():
+        res = check_candidate(ps)
+        assert res["excluded"] is False, (_k, ps, res["desc"])
+        assert res["hit"] == "none"
+        assert res["ps_n_sites"] == 0
+    # cassette regions are always evaluated for a clean candidate
+    res = check_candidate("CCATTGGTACCCATCCTTCA")
+    assert res["regions_hit"] == ""
+    assert "cassette_OsU6a" not in res["regions_hit"]
+
+
+def test_bsai_multiple_sites_and_mixed_directions():
+    res = check_candidate("GGTCTCGGTCTCGGCGGCGG")
+    assert res["hit"] == "multi" and res["ps_n_sites"] == 2
+    res = check_candidate("GGTCTCGGCGGCGAGACCGG")
+    assert res["hit"] == "multi"
+    assert res["ps_fwd_n"] == 1 and res["ps_rev_n"] == 1
+
+
+def test_bsai_vector_constants_site_free():
+    from constants import SGRNA_TERMINATOR
+    assert find_sites(SGRNA_SCAFFOLD_76 + SGRNA_TERMINATOR) == []
+    from constants import METHOD2_PREFIX17
+    for prom, pre in METHOD2_PREFIX17.items():
+        assert find_sites(pre) == [], prom
+
+
+def test_bsai_cassette_string_check_normal_candidate():
+    # a clean candidate: full cassette (spacer + scaffold + terminator) has
+    # no site in any region
+    ps = "CCATTGGTACCCATCCTTCA"
+    for name, seq in [("protospacer20", ps)]:
+        assert find_sites(seq) == []
+    res = check_candidate(ps)
+    assert res["excluded"] is False
+    assert res["n_regions_hit"] == 0
+
+
+# ------------------------------------------ revision1 artifact integration
+def _read_tsv(p):
+    with open(p, encoding="utf-8") as fh:
+        return list(csv.DictReader(fh, delimiter="\t"))
+
+
+def _require(p):
+    assert p.exists(), f"vfinal3_revision1 artifact missing: {p}"
+
+
+def test_vfinal3_revision1_bsai_phaseA_outputs():
+    import gzip
+    all_path = R1_OPT / "guides_all_scored.tsv.gz"
+    _require(all_path)
+    with gzip.open(all_path, "rt", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    sel = [r for r in rows if r.get("selected") == "yes"]
+    # no selected candidate may carry an internal BsaI site
+    for r in sel:
+        assert r.get("bsai_n_sites") == "0", (r["locus"], r["protospacer"])
+        assert r.get("bsai_hit") == "none"
+    # every BsaI-flagged candidate stays out of the selection
+    bad = [r for r in rows
+           if int(r.get("bsai_n_sites") or 0) > 0 and r.get("selected") == "yes"]
+    assert not bad
+    # eliminated rows carry a traceable reason
+    for r in rows:
+        if int(r.get("bsai_n_sites") or 0) > 0:
+            assert r.get("bsai_desc"), (r["locus"], r["protospacer"])
+            assert r.get("bsai_hit") in ("fwd", "rev", "multi", "other_region")
+    audit_p = R1_PA / "vfinal3_revision1_bsaI_filter_audit.tsv"
+    _require(audit_p)
+    audit = _read_tsv(audit_p)
+    assert audit, "BsaI filter audit must not be empty"
+
+
+def test_vfinal3_revision1_pin_validation_and_formal():
+    pin_p = R1_OPT / "pin_validation.tsv"
+    _require(pin_p)
+    pins = _read_tsv(pin_p)
+    by_slot = {(r["locus"], r["slot_guide_no"]): r for r in pins}
+    assert set(by_slot) == set(APPROVED_REPLACEMENTS)
+    for k, ps in APPROVED_REPLACEMENTS.items():
+        r = by_slot[k]
+        assert r["pin_status"] == "ok", (k, r["failure_reason"])
+        assert r["resolved_protospacer"] == ps
+        assert r["bulge_gate"] == "pass"
+        assert float(r["off_max_cfd_exact"]) <= 0.6
+        assert r["bsai_n_sites"] == "0"
+        # in_domain here is the Phase A +/-30bp enumeration flag, not the
+        # strict-domain verdict; strict-domain status is asserted in
+        # test_vfinal3_revision1_status_machine from the slot ledger
+        assert r["in_domain"] in ("yes", "no")
+    formal_p = R1_PA / "vfinal3_revision1_guides_formal.tsv"
+    _require(formal_p)
+    formal = _read_tsv(formal_p)
+    fkeys = {(r["candidate"], r["guide_no"]): r["protospacer"]
+             for r in formal}
+    for k, ps in APPROVED_REPLACEMENTS.items():
+        assert fkeys.get(k) == ps, k
+
+
+def test_vfinal3_revision1_status_machine():
+    slot_p = R1_PA / "vfinal3_revision1_slot_status.tsv"
+    gene_p = R1_PA / "vfinal3_revision1_gene_status.tsv"
+    _require(slot_p)
+    _require(gene_p)
+    slots = _read_tsv(slot_p)
+    genes = _read_tsv(gene_p)
+    assert len(genes) == 47
+    by_slot = {(r["locus"], r["guide_no"]): r for r in slots}
+    assert len(by_slot) == 94
+    # manual holds inherited unchanged
+    assert by_slot[("LOC_Os03g20310", "2")]["slot_status"] == "review_required"
+    assert by_slot[("LOC_Os11g02480", "1")]["slot_status"] == "review_required"
+    assert by_slot[("LOC_Os11g02480", "2")]["slot_status"] == "review_required"
+    assert by_slot[("LOC_Os02g45054", "1")]["slot_status"] == "no_valid_design"
+    assert by_slot[("LOC_Os02g45054", "2")]["slot_status"] == "no_valid_design"
+    # 3 previously boundary-review slots become approved via pinned in-domain guides
+    for k in (("LOC_Os01g53040", "2"), ("LOC_Os03g08460", "1"),
+              ("LOC_Os09g24820", "2")):
+        assert by_slot[k]["slot_status"] == "approved", (k, by_slot[k]["status_reason"])
+        assert by_slot[k]["domain_edge_status"] == "strict_inside"
+    # 07g40570 g2: user-approved replacement recomputed as strict inside the
+    # first WRKY domain of OsWRKY88 (selected_domain_ranges merges both
+    # PF03106 ranges; aa170, dist_aa=0) -> approved, like the other pins
+    for k in (("LOC_Os07g40570", "2"), ("LOC_Os08g43090", "2"),
+              ("LOC_Os09g25070", "2")):
+        assert by_slot[k]["slot_status"] == "approved", \
+            (k, by_slot[k]["status_reason"])
+        assert by_slot[k]["domain_edge_status"] == "strict_inside"
+        assert by_slot[k]["pinned_replacement"] == "yes"
+    # approved replacements verified
+    for k, ps in APPROVED_REPLACEMENTS.items():
+        assert by_slot[k]["protospacer"] == ps
+    # no review_required/no_valid_design guide in the formal set
+    formal = _read_tsv(R1_PA / "vfinal3_revision1_guides_formal.tsv")
+    st = {(r["locus"], r["guide_no"]): r["slot_status"] for r in slots}
+    for r in formal:
+        assert st[(r["candidate"], r["guide_no"])] in ("approved", "conditional")
+    # gene-level: all 47 rows; formal genes = both slots approved/conditional
+    n_formal = sum(1 for g in genes if g["phaseB_included"] == "yes")
+    assert n_formal == len({r["candidate"] for r in formal})
+    # recipient validation stays pending everywhere
+    for r in slots + genes:
+        assert r["recipient_validation_status"] == "recipient_validation_pending"
+
+
+def test_vfinal3_revision1_phaseB_correspondence():
+    plan_p = R1_PB / "build_plan.tsv"
+    _require(plan_p)
+    plan = _read_tsv(plan_p)
+    amp = _read_tsv(R1_PB / "amplicon_primers.tsv")
+    order = _read_tsv(R1_PB / "primers_order.tsv")
+    formal = _read_tsv(R1_PA / "vfinal3_revision1_guides_formal.tsv")
+    fkeys = {(r["candidate"], r["guide_no"]): r["protospacer"] for r in formal}
+    pkeys = {(r["candidate"], r["cassette_no"]): r["protospacer"] for r in plan}
+    assert fkeys == pkeys
+    assert len(fkeys) == len(formal)
+    akeys = {(r["candidate"], r["guide_no"]) for r in amp}
+    assert akeys == set(fkeys)
+    # formal guides must be BsaI-free in every final cassette (audit side)
+    assert not [r for r in plan
+                if "GGTCTC" in r["protospacer"] or "GAGACC" in r["protospacer"]]
+    # old BsaI-carrying guide must be gone from every Phase B design file
+    old_bad = "AGGCGGAGACCGTGAAGGAT"
+    for f in ("build_plan.tsv", "primers_order.tsv", "amplicon_primers.tsv"):
+        assert old_bad not in (R1_PB / f).read_text(encoding="utf-8"), f
+
+
+def test_vfinal3_revision1_reconciliation():
+    rec_p = R1_PA / "vfinal3_revision1_formal_inclusion_reconciliation.tsv"
+    chk_p = R1_PA / "vfinal3_revision1_inclusion_reconciliation_checks.tsv"
+    _require(rec_p)
+    _require(chk_p)
+    rows = _read_tsv(rec_p)
+    checks = _read_tsv(chk_p)
+    assert len(rows) == 47
+    assert len({r["gene_id"] for r in rows}) == 47
+    for r in rows:
+        assert r["g1_status"] and r["g2_status"] and r["gene_status"]
+        if r["formal_included"] == "no":
+            assert r["exclusion_reason"]
+    assert all(c["status"] == "PASS" for c in checks), \
+        [c for c in checks if c["status"] != "PASS"]
+
+
+def test_vfinal3_revision1_vector_compat():
+    vc_p = R1_PA / "vector_protocol_compatibility_checks.tsv"
+    _require(vc_p)
+    checks = {r["check_id"]: r for r in _read_tsv(vc_p)}
+    assert checks["VEC-01"]["status"] == "PASS"
+    for cid in ("VEC-02", "VEC-03", "VEC-04", "VEC-05", "VEC-07"):
+        assert checks[cid]["status"] == "PASS", cid
+    # protocol-level confirmations stay pending, never claimed verified
+    review_txt = (R1_PA / "vector_protocol_compatibility_review.txt").read_text(
+        encoding="utf-8")
+    assert "protocol_confirmation_pending" in review_txt
+
+
+def test_vfinal3_revision1_no_unexpected_changes():
+    ch_p = R1_PA / "vfinal3_revision1_vs_vfinal3_changes.tsv"
+    _require(ch_p)
+    rows = _read_tsv(ch_p)
+    changed = [r for r in rows if r.get("changed") == "yes"]
+    allowed = {k for k in APPROVED_REPLACEMENTS}
+    unexpected = [r for r in changed
+                  if (r["locus"], r["guide_no"]) not in allowed]
+    assert not unexpected, [(r["locus"], r["guide_no"]) for r in unexpected]
+    for r in changed:
+        assert r["new_protospacer"] == APPROVED_REPLACEMENTS[
+            (r["locus"], r["guide_no"])]
+        assert r["change_reason"].startswith("approved_replacement")
+
+
+def test_vfinal3_revision1_frozen_history_unchanged():
+    import hashlib
+    import json
+    bl_p = R1_PA / "frozen_baseline_md5.json"
+    _require(bl_p)
+    bl = json.loads(bl_p.read_text(encoding="utf-8"))
+    assert bl["n_files"] == len(bl["files"]) and bl["n_files"] >= 140
+    bad = []
+    for rel, md5 in bl["files"].items():
+        p = ROOT / rel
+        if not p.exists() or hashlib.md5(p.read_bytes()).hexdigest() != md5:
+            bad.append(rel)
+    assert not bad, f"frozen history changed: {bad[:10]}"
+
+
+def test_vfinal3_revision1_provenance_manifest():
+    import hashlib
+    man_p = R1_PA / "file_manifest.tsv"
+    _require(man_p)
+    rows = _read_tsv(man_p)
+    assert len(rows) > 20
+    for r in rows:
+        p = ROOT / r["file"]
+        assert p.exists(), r["file"]
+        assert hashlib.md5(p.read_bytes()).hexdigest() == r["md5"], r["file"]
+    assert (R1_PA / "version_info.txt").exists()
+    # manifest must not include itself
+    assert not any(r["file"].endswith("file_manifest.tsv") for r in rows)
+
+
+def test_vfinal3_revision1_recipient_pending_labels():
+    for p in (R1_PA / "vfinal3_revision1_slot_status.tsv",
+              R1_PA / "vfinal3_revision1_gene_status.tsv",
+              R1_REVIEW / "recipient_validation_targets.tsv"):
+        _require(p)
+        for r in _read_tsv(p):
+            assert r.get("recipient_validation_status", "") == \
+                "recipient_validation_pending", p
+    # the pending label must never be rewritten into a pass
+    for p in (R1_PA / "vfinal3_revision1_slot_status.tsv",
+              R1_PA / "vfinal3_revision1_gene_status.tsv"):
+        txt = p.read_text(encoding="utf-8")
+        assert "recipient_validation_pass" not in txt
+        assert "recipient_validation_verified" not in txt
+
+
+def test_vfinal3_revision1_phaseB_audit_all_pass():
+    sum_p = R1_AUDIT / "audit_summary.tsv"
+    _require(sum_p)
+    rows = _read_tsv(sum_p)
+    failed = [r for r in rows if r["status"] == "FAIL"]
+    assert not failed, [(r["check_id"], r["description"]) for r in failed]
+    bsa = [r for r in rows if r["check_id"] == "PB-BSAI1"]
+    assert bsa and bsa[0]["status"] == "PASS"
 
 
 

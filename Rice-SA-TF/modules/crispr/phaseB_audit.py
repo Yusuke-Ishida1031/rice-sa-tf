@@ -21,6 +21,7 @@ Outputs under --audit-dir:
 """
 import argparse
 import csv
+import datetime
 import gzip
 import hashlib
 import subprocess
@@ -34,7 +35,7 @@ if str(CRISPR_DIR) not in sys.path:
     sys.path.insert(0, str(CRISPR_DIR))
 
 from constants import (  # noqa: E402
-    PROMOTER_CYCLE, PROMOTER_START_BASE, SGRNA_SCAFFOLD_76,
+    METHOD2_PREFIX17, PROMOTER_CYCLE, PROMOTER_START_BASE, SGRNA_SCAFFOLD_76,
     SGRNA_TERMINATOR, golden_gate_pairings,
 )
 from design_primers import _digest_note  # noqa: E402
@@ -116,6 +117,15 @@ def main():
     ap.add_argument("--vfinal-dir", default=str(DEFAULT_VFINAL))
     ap.add_argument("--audit-dir", default=str(DEFAULT_AUDIT))
     ap.add_argument("--flank", type=int, default=1000)
+    ap.add_argument("--expected-changed", type=int, default=18,
+                    help="expected number of changed slots vs --vfinal-dir")
+    ap.add_argument("--label", default="vfinal2",
+                    help="version label used in report/check text")
+    ap.add_argument("--version-note",
+                    default="vfinal2 (commit 971479f; previous vfinal d1ceb82 retained)")
+    ap.add_argument("--guides-out-name", default="guides_94.tsv")
+    ap.add_argument("--changed-out-name",
+                    default="changed_slots_vfinal_to_vfinal2.tsv")
     args = ap.parse_args()
 
     phaseb = Path(args.phaseb_dir).resolve()
@@ -180,7 +190,7 @@ def main():
             fails.append((f"{r['candidate']} g{r['guide_no']}",
                           "amplicon guide coords/strand != vfinal2"))
     rep.check("PB-GUIDE1", "GUIDE",
-              "Phase B guide set == vfinal2 94 selected guides", len(vf2_guides),
+              f"Phase B guide set == {args.label} selected guides", len(vf2_guides),
               fails)
 
     # ---------------- GUIDE 2: vfinal2 internal consistency ---------------
@@ -201,7 +211,7 @@ def main():
                 fails.append((f"{g['candidate']} g{g['guide_no']}",
                               f"{col} mismatch all_scored={a.get(col)} vs guides={g.get(col)}"))
     rep.check("PB-GUIDE2", "GUIDE",
-              "vfinal2 guides_selected == guides_all_scored selected rows",
+              f"{args.label} guides_selected == guides_all_scored selected rows",
               len(vf2_guides), fails)
 
     # ---------------- GUIDE 3: candidate_summary consistency -------------
@@ -222,7 +232,7 @@ def main():
         if s.get("cfd_fallback") == "yes":
             fails.append((locus, "cfd_fallback=yes"))
     rep.check("PB-GUIDE3", "GUIDE",
-              "vfinal2 candidate_summary consistency (47 genes)", len(vf2_by_gene),
+              f"{args.label} candidate_summary consistency", len(vf2_by_gene),
               fails)
 
     # ---------------- GUIDE 4: genome/PAM/cut/coverage recompute ----------
@@ -270,6 +280,31 @@ def main():
     rep.check("PB-GUIDE4", "GUIDE",
               "guide genome/PAM/cut/isoform-coverage recomputation",
               len(vf2_guides), fails)
+
+    # ---------------- BSAI: internal BsaI site hard check -----------------
+    # (vfinal3_revision1 P0: promoted from vector-compat note to a formal
+    # Phase B build audit gate; both recognition directions are checked in
+    # the protospacer, the expressed spacer (19/20-nt rule) and the final
+    # expression cassette incl. the promoter|spacer junction)
+    fails = []
+    for r in plan:
+        ps = r["protospacer"]
+        rule_ok = ps[:1] == PROMOTER_START_BASE.get(r["promoter"], "")
+        spacer = ps[1:] if rule_ok else ps
+        junction = METHOD2_PREFIX17[r["promoter"]][-5:] + spacer
+        cassette = spacer + SGRNA_SCAFFOLD_76 + SGRNA_TERMINATOR
+        for label, seq in (("protospacer20", ps),
+                           ("expressed_spacer", spacer),
+                           ("promoter_junction", junction),
+                           ("cassette", cassette)):
+            if "GGTCTC" in seq or "GAGACC" in seq:
+                fails.append((f"{r['candidate']} g{r['cassette_no']}",
+                              f"internal BsaI site in {label}"))
+    rep.check("PB-BSAI1", "BSAI",
+              "no internal BsaI site (GGTCTC/GAGACC) in any protospacer / "
+              "expressed spacer / promoter junction / expression cassette of "
+              "the formal guides (pYLCRISPR Golden Gate compatibility)",
+              len(plan), fails)
 
     # ---------------- GUIDE 5: OsbZIP60 special check ---------------------
     fails = []
@@ -586,8 +621,9 @@ def main():
             "old_gate_reason": old_dec.get("reason", "") if old_dec else "",
         })
     fails = []
-    if len(changed) != 18:
-        fails.append(("changed_slots", f"count {len(changed)} != 18"))
+    if len(changed) != args.expected_changed:
+        fails.append(("changed_slots",
+                      f"count {len(changed)} != {args.expected_changed}"))
     for c in changed:
         if sum(1 for r in plan if r["candidate"] == c["candidate"]
                and r["cassette_no"] == c["guide_no"]
@@ -607,8 +643,8 @@ def main():
                 fails.append((f"{c['candidate']} g{c['guide_no']}",
                               "old guide sequence present in Phase B design files"))
     rep.check("PB-CHANGE1", "CHANGE",
-              "18 changed slots vfinal -> vfinal2 recorded; no old guide in Phase B files",
-              len(changed), fails)
+              f"changed slots recorded (expected {args.expected_changed}); "
+              "no old guide in Phase B files", len(changed), fails)
 
     # ---------------- REF: reference genome / material sequence -----------
     ref_info = []
@@ -688,11 +724,11 @@ def main():
             "sq_primer_name": (amp_by_guide[k][0]["seq_primer_name"]
                                if k in amp_by_guide else ""),
         })
-    write_tsv("guides_94.tsv", list(guides_rows[0].keys()), guides_rows)
+    write_tsv(args.guides_out_name, list(guides_rows[0].keys()), guides_rows)
 
     write_tsv("file_manifest.tsv",
               ["file", "rows", "columns", "md5", "path"], file_manifest)
-    write_tsv("changed_slots_vfinal_to_vfinal2.tsv",
+    write_tsv(args.changed_out_name,
               list(changed[0].keys()) if changed else ["candidate"], changed)
     write_tsv("pair_deletion_analysis.tsv",
               list(pair_rows[0].keys()) if pair_rows else ["candidate"], pair_rows)
@@ -716,10 +752,10 @@ def main():
     except Exception:
         head = "971479f"
     lines = []
-    lines.append("Phase B 重生成审计报告（vfinal2 全量重生成）")
+    lines.append(f"Phase B 重生成审计报告（{args.label} 全量重生成）")
     lines.append("=" * 72)
-    lines.append(f"生成日期: 2026-12-17")
-    lines.append(f"基准版本: vfinal2 (commit 971479f; 上一版本 vfinal d1ceb82 保留为历史基线)")
+    lines.append(f"生成日期: {datetime.date.today().isoformat()}")
+    lines.append(f"基准版本: {args.version_note}")
     lines.append(f"Phase A 选点来源: {guides_dir.relative_to(ROOT)} (未修改)")
     lines.append(f"Phase B 输出目录: {phaseb.relative_to(ROOT)} (全新生成，非局部替换)")
     lines.append(f"Phase B 生成命令: python modules/crispr/design_primers.py "
@@ -735,14 +771,14 @@ def main():
         lines.append(f"  {fm['file']:24s} rows={fm['rows']:<5d} cols={fm['columns']:<3d} md5={fm['md5']}")
     lines.append(f"  primers_order 分组: {dict(Counter(r['group'] for r in order))}")
     lines.append("")
-    lines.append("二、94 条 guide 完整清单（详细表见 guides_94.tsv）")
+    lines.append(f"二、{len(vf2_guides)} 条 guide 完整清单（详细表见 {args.guides_out_name}）")
     lines.append("-" * 72)
     lines.append("candidate\tsymbol\tg\tprotospacer\tpam\tchrom:start-end(strand)\tcut\tcoverage\tdeepspcas9\toff_max_cfd\tbulge_max\tpromoter\tpairs")
     for g in vf2_guides:
         p = plan_by_key.get((g["candidate"], g["guide_no"]), {})
         lines.append(f"{g['candidate']}\t{g.get('symbol','')}\tg{g['guide_no']}\t{g['protospacer']}\t{g['pam']}\t{g['chrom']}:{g['guide_start']}-{g['guide_end']}({g['strand']})\t{g['cut_site']}\t{g['coverage']}\t{g['deepspcas9']}\t{g['off_max_cfd']}\t{g.get('bulge_max_prob','')}\t{p.get('promoter','')}\t{pair_counts.get((g['candidate'],g['guide_no']),0)}")
     lines.append("")
-    lines.append("三、18 个变更槽位（vfinal -> vfinal2，详细表见 changed_slots_vfinal_to_vfinal2.tsv）")
+    lines.append(f"三、变更槽位（详细表见 {args.changed_out_name}）")
     lines.append("-" * 72)
     for c in changed:
         lines.append(f"  {c['candidate']} g{c['guide_no']}  old={c['old_protospacer']}  new={c['new_protospacer']}  "
@@ -750,7 +786,7 @@ def main():
                      f"off {c['old_off_max_cfd']}->{c['new_off_max_cfd']}  gate={c['new_bulge_gate']}"
                      + (f"  old_gate={c['old_gate']}" if c['old_gate'] else ""))
     lines.append("")
-    lines.append("四、双 guide 删除区间分析（47 基因，详细表见 pair_deletion_analysis.tsv）")
+    lines.append(f"四、双 guide 删除区间分析（{len(pair_rows)} 基因，详细表见 pair_deletion_analysis.tsv）")
     lines.append("-" * 72)
     for r in pair_rows:
         lines.append(f"  {r['candidate']} {r['symbol']}: cuts {r['guide1_cut']}/{r['guide2_cut']} "

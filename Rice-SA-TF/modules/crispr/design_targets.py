@@ -57,6 +57,7 @@ from reference import (  # noqa: E402
 from target_engine import GUIDE_LEN, enumerate_targets, score_target  # noqa: E402
 from off_target import OffTargetIndex  # noqa: E402
 from on_target import rs2_score, mit_hit_score, mit_guide_score  # noqa: E402
+from bsai_filter import check_candidate as bsai_check_candidate  # noqa: E402
 
 FAMILY_DOMAIN = {"WRKY": "PF03106", "AP2/ERF": "PF00847", "bZIP": "PF00170"}
 # Zeng 2018 GC 40-80 % / 50-70 % efficiency rule is applied by
@@ -85,7 +86,8 @@ ALL_COLS = [
     "cds_offset_sel", "in_domain", "place_rank", "isoforms_hit", "coverage",
     "rs2", "off_max_cfd_screen", "off_n_le4mm_screen", "off_host_cds_screen",
     "off_sum_cfd_screen", "off_n_gt02cfd_screen", "off_n_seed0_screen",
-    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate", "selected",
+    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate",
+    "bsai_n_sites", "bsai_hit", "bsai_desc", "selected",
 ]
 SEL_COLS = [
     "candidate", "family", "symbol", "guide_no", "protospacer", "pam",
@@ -96,7 +98,8 @@ SEL_COLS = [
     "off_n_gt02cfd", "off_n_seed0", "mit_specificity", "off_host_cds",
     "off_max_cfd_screen", "cfd_fallback", "off_max_cfd_nocut",
     "off_sum_cfd_nocut", "off_n_cocut", "off_cocut_in_cds",
-    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate", "pool_sort_rank",
+    "bulge_max_prob", "bulge_max_cds_off", "bulge_gate",
+    "bsai_n_sites", "bsai_hit", "pool_sort_rank",
 ]
 OFF_COLS = [
     "candidate", "family", "symbol", "protospacer", "pam",
@@ -244,7 +247,8 @@ def selection_sort_key(t, cov_mode="off", ot_key="rs2"):
 def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                cov_mode="off", ot_key="rs2",
                bulge_gate=False, bulge_hard_prob=0.9,
-               bulge_med_prob=0.5, bulge_fold_min=0.8):
+               bulge_med_prob=0.5, bulge_fold_min=0.8,
+               full_candidates=None, pin_guides=None):
     """Phase A core: design guides for an explicit candidate set.
 
     candidates: [(locus, family, symbol)]; members: locus -> dict with
@@ -256,6 +260,15 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
     activity ranking (hard_exclude / manual_review are held out of automatic
     selection and written to bulge_gate_decisions.tsv; only pass candidates
     are ranked and selected). Default False preserves v2.10/vfinal behaviour.
+    full_candidates: optional complete candidate list used for redundancy
+    co-cut partner detection and host_is_candidate annotation when `candidates`
+    is a slice of the full set (keeps slice runs identical to a full run).
+    pin_guides: optional {locus: {slot_int: protospacer}} constraining
+    designated slots to exactly the approved replacement guide (人工已批准的
+    guide 替换).  A pinned slot is filled only after the pinned candidate
+    passes every hard gate (bad_mark, internal-BsaI hard filter, off-target
+    caps incl. exact rescan, bulge gate, spacing); a failed pin leaves the
+    slot empty -- never auto-replaced -- and is written to pin_validation.tsv.
     """
     log("loading candidates / annotations")
     if ot_key == "deepspcas9":
@@ -269,13 +282,14 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
     tx_all = load_transcripts()
     by_locus = load_locus_transcripts(tx_all)
     brief = load_brief_annotation()
-    cand_set = {c[0] for c in candidates}
+    full_list = candidates if full_candidates is None else full_candidates
+    cand_set = {c[0] for c in full_list}
     log(f"{len(candidates)} candidates")
 
     # 冗余共切伙伴映射：候选成员之间全长一致性 >= COCUT_MIN_IDENTITY 的对
     # （即"双敲"设计中必然同时被切除、互切不构成额外风险的成员）
     cocut_partners = {}
-    for locus, _fam, _sym in candidates:
+    for locus, _fam, _sym in full_list:
         ps = {h for h, _cls, ident in paralogs.get(locus, [])
               if ident >= COCUT_MIN_IDENTITY and h in cand_set and h != locus}
         if ps:
@@ -303,6 +317,7 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
 
     all_rows, sel_rows, off_rows, sum_rows = [], [], [], []
     gate_trail_rows, slot_summary_rows, selected_top_hit_rows = [], [], []
+    pin_audit_rows = []
     for locus, family, symbol in candidates:
         mrow = members.get(locus, {})
         iso_used = mrow.get("isoform_used", "")
@@ -333,6 +348,16 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             score_target(t)
             if t["bad_mark"] in ("!!", "!!!"):
                 continue
+            # P0 (vfinal3_revision1): internal BsaI hard filter.  A candidate
+            # carrying GGTCTC / GAGACC in the protospacer, expressed spacer or
+            # assembled cassette is never selectable; the annotated row is
+            # kept in guides_all_scored for a traceable elimination reason.
+            bsai = bsai_check_candidate(t["protospacer"])
+            t["bsai_n_sites"] = bsai["ps_n_sites"]
+            t["bsai_hit"] = bsai["hit"]
+            t["bsai_desc"] = bsai["desc"]
+            if bsai["excluded"]:
+                t["bsai_filtered"] = "yes"
             cut = cut_site(t["guide_start"], t["guide_end"], t["strand"])
             regions = [iso.region_of_genomic(cut) for iso in isoforms]
             cds_off_sel = t_chosen.cds_offset_of_genomic(cut)
@@ -391,7 +416,7 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
         log(f"{locus} {symbol or ''}: {len(targets)} targets, "
             f"{len(scored)} after hard filter -> off-target search")
         fam_off = {h: cls for h, cls, _id in paralogs.get(locus, [])}
-        pool, n_searched = [], 0
+        pool, bsai_excluded, n_searched = [], [], 0
         for t in scored:
             ots = index.search(t["protospacer"], max_mismatches=MAX_MM,
                                max_results=MAX_OFF_ROWS)
@@ -413,7 +438,14 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             t["off_n_seed0"] = sum(1 for o in off_sites
                                    if _seed_mm(t["protospacer"],
                                                o["off_protospacer"]) == 0)
-            pool.append(t)
+            if t.get("bsai_filtered") == "yes":
+                # P0 hard filter: fully annotated for audit, never selectable
+                bsai_excluded.append(t)
+            else:
+                pool.append(t)
+        if bsai_excluded:
+            log(f"{locus}: {len(bsai_excluded)} candidates hard-filtered by "
+                "internal BsaI site (kept in guides_all_scored for audit)")
 
         # documented priority: domain-breaking > RS2 activity > fewer bad
         # marks > lower off-target risk (max CFD) > lower CFD load > closest
@@ -481,6 +513,69 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                  for h in hits]), 4)
             return t
 
+        # ---- pinned replacement slots (vfinal3_revision1 approved guides) ----
+        # A pinned slot must be filled by exactly the approved protospacer and
+        # only after it passes every hard gate; a failed pin leaves the slot
+        # empty (no low-quality auto-replacement) and is written to
+        # pin_validation.tsv for the status layer / manual review.
+        pins = {int(k): v
+                for k, v in (pin_guides or {}).get(locus, {}).items()}
+        pin_state = {}
+        for slot, ps_pin in sorted(pins.items()):
+            st = {"slot": slot, "ps": ps_pin, "t": None, "ok": False,
+                  "cap70": False, "reason": ""}
+            matches = [t for t in pool if t["protospacer"] == ps_pin]
+            if len(matches) != 1:
+                st["reason"] = (
+                    "pinned protospacer not found uniquely in the scored pool "
+                    f"(n={len(matches)}); likely removed by a hard filter "
+                    "(bad_mark / internal BsaI / non-CDS cut)")
+            else:
+                t = matches[0]
+                st["t"] = t
+                if t.get("bsai_filtered") == "yes":
+                    st["reason"] = ("internal BsaI site(s): "
+                                    f"{t.get('bsai_desc', '')}")
+                elif t["off_max_cfd"] > OFF_MAX_FALLBACK:
+                    st["reason"] = (f"screen off_max_cfd {t['off_max_cfd']} > "
+                                    f"{OFF_MAX_FALLBACK}")
+                else:
+                    if bulge_gate:
+                        gate = bulge_cache.get(id(t))
+                        if gate is None:
+                            gate = evaluate_bulge_gate(
+                                index, locus, t["protospacer"],
+                                t_chosen.chrom, t["guide_start"], t["strand"],
+                                gene_ix, by_locus, pfam,
+                                cocut_partners.get(locus, set()),
+                                hard_prob=bulge_hard_prob,
+                                med_prob=bulge_med_prob,
+                                fold_min=bulge_fold_min)
+                            bulge_cache[id(t)] = gate
+                            t["bulge_max_prob"] = gate["max_prob"]
+                            t["bulge_max_cds_off"] = gate["max_cds_off"]
+                            t["bulge_gate"] = gate["gate"]
+                            gene_eval.append((t, gate))
+                        if gate["gate"] != "pass":
+                            st["reason"] = (f"bulge gate {gate['gate']}: "
+                                            + gate_reason(gate))
+                    if not st["reason"]:
+                        exact_verify(t)
+                        m = t["off_max_cfd_exact"]
+                        if m is None or m > OFF_MAX_FALLBACK:
+                            st["reason"] = (f"exact off_max_cfd > "
+                                            f"{OFF_MAX_FALLBACK}")
+                        else:
+                            st["ok"] = True
+                            st["cap70"] = m > OFF_MAX_SELECT
+            pin_state[slot] = st
+            log(f"pin {locus} g{slot} {ps_pin}: "
+                + ("OK" + (" (needs fallback cap 0.7)" if st["cap70"] else "")
+                   if st["ok"] else "FAILED: " + st["reason"]))
+
+        non_pin_slots = N_SELECT - len(pin_state)
+        filled, pending_pin = -1, False
+        used_pin_map = {}
         for cap in (OFF_MAX_SELECT, OFF_MAX_FALLBACK):
             # cov_mode="strict": first pass only considers candidates whose
             # cut site lands in the CDS of every annotated isoform; if fewer
@@ -492,7 +587,26 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             cov_relaxed = ""
             for restrict_cov, _unused in passes:
                 selected = []
+                used_pin_map = {}
+                # pinned slots first: the approved guide occupies its slot at
+                # the cap tier it passed; a cap70 pin stays reserved for the
+                # fallback pass (slot empty at the 0.6 tier)
+                for slot, st in sorted(pin_state.items()):
+                    if not st["ok"]:
+                        continue
+                    if st["cap70"] and cap != OFF_MAX_FALLBACK:
+                        continue
+                    if restrict_cov and float(st["t"]["coverage"]) != 1.0:
+                        continue
+                    selected.append(st["t"])
+                    used_pin_map[slot] = st["t"]
+                pinned_ps = {st["ps"] for st in pin_state.values()}
+                filled = 0
                 for t in pool:
+                    if filled >= non_pin_slots:
+                        break
+                    if t["protospacer"] in pinned_ps:
+                        continue
                     if restrict_cov and float(t["coverage"]) != 1.0:
                         continue
                     if t["off_max_cfd"] > cap:
@@ -522,11 +636,13 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                     if m is None or m > cap:
                         continue
                     selected.append(t)
-                    if len(selected) >= N_SELECT:
-                        break
-                if len(selected) == N_SELECT:
+                    filled += 1
+                used_ids = {id(x) for x in used_pin_map.values()}
+                pending_pin = any(st["ok"] and id(st["t"]) not in used_ids
+                                  for st in pin_state.values())
+                if filled >= non_pin_slots and not pending_pin:
                     break
-            if len(selected) == N_SELECT:
+            if filled >= non_pin_slots and not pending_pin:
                 break
             if cov_mode == "strict" and selected and \
                     any(float(s["coverage"]) != 1.0 for s in selected):
@@ -538,12 +654,28 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
         sel_paralog_risk = "no"
         sel_ids = {id(t) for t in selected}
         sel_guide_no = {}
-        for i, t in enumerate(sorted(selected,
-                                     key=lambda x: x["place_rank"]), 1):
-            sel_guide_no[id(t)] = i
+        if pins:
+            # slot-designated numbering: pinned guides keep their approved
+            # slot number; remaining guides fill the free slots in
+            # place_rank order (guide_no == slot, never renumbered)
+            by_slot = dict(used_pin_map)
+            used_ids = {id(x) for x in used_pin_map.values()}
+            rest = sorted((t for t in selected if id(t) not in used_ids),
+                          key=lambda x: x["place_rank"])
+            free = [s for s in range(1, N_SELECT + 1) if s not in by_slot]
+            for t, s in zip(rest, free):
+                by_slot[s] = t
+            ordered = [by_slot[s] for s in sorted(by_slot)]
+            slot_nos = sorted(by_slot)
+        else:
+            ordered = sorted(selected, key=lambda x: x["place_rank"])
+            slot_nos = None
+        for i, t in enumerate(ordered, 1):
+            gno = slot_nos[i - 1] if slot_nos else i
+            sel_guide_no[id(t)] = gno
             sel_rows.append({
                 "candidate": locus, "family": family, "symbol": symbol,
-                "guide_no": i, "protospacer": t["protospacer"], "pam": t["pam"],
+                "guide_no": gno, "protospacer": t["protospacer"], "pam": t["pam"],
                 "chrom": t_chosen.chrom, "guide_start": t["guide_start"],
                 "guide_end": t["guide_end"], "strand": t["strand"],
                 "cut_site": t["cut_site"], "gc_pct": t["gc_pct"],
@@ -570,6 +702,8 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                 "bulge_max_prob": t.get("bulge_max_prob", ""),
                 "bulge_max_cds_off": t.get("bulge_max_cds_off", ""),
                 "bulge_gate": t.get("bulge_gate", ""),
+                "bsai_n_sites": t.get("bsai_n_sites", ""),
+                "bsai_hit": t.get("bsai_hit", ""),
                 "pool_sort_rank": pool_rank.get(id(t), ""),
             })
             rows = annotate_off_rows(t, t["exact_sites"][:MAX_OFF_ROWS],
@@ -578,6 +712,58 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             off_rows.extend(rows)
             if t.get("paralog_risk_exact"):
                 sel_paralog_risk = "yes"
+
+        # pinned-slot audit rows (validation evidence for the status layer)
+        for slot, st in sorted(pin_state.items()):
+            t = st["t"]
+            sp_other = ""
+            if st["ok"]:
+                others = [x for x in selected if id(x) != id(t)]
+                if others:
+                    sp_other = min(abs(t["cut_site"] - x["cut_site"])
+                                   for x in others)
+            pin_audit_rows.append({
+                "locus": locus, "symbol": symbol, "slot_guide_no": slot,
+                "pinned_protospacer": st["ps"],
+                "pin_status": "ok" if st["ok"] else "failed",
+                "failure_reason": st["reason"],
+                "resolved_protospacer": t["protospacer"] if t else "",
+                "chrom": t_chosen.chrom if t else "",
+                "guide_start": t["guide_start"] if t else "",
+                "guide_end": t["guide_end"] if t else "",
+                "strand": t["strand"] if t else "",
+                "pam": t["pam"] if t else "",
+                "cut_site": t["cut_site"] if t else "",
+                "gc_pct": t["gc_pct"] if t else "",
+                "polyt": t["polyt"] if t else "",
+                "pair_len": t["pair_len"] if t else "",
+                "bad_mark": t["bad_mark"] if t else "",
+                "region_sel": t["region_sel"] if t else "",
+                "cds_offset_sel": t["cds_offset_sel"] if t else "",
+                "in_domain": t["in_domain"] if t else "",
+                "place_rank": t["place_rank"] if t else "",
+                "coverage": t["coverage"] if t else "",
+                "isoforms_hit": t["isoforms_hit"] if t else "",
+                "rs2": t["rs2"] if t else "",
+                "deepspcas9": t.get("deepspcas9", "") if t else "",
+                "off_max_cfd_screen": t["off_max_cfd"] if t else "",
+                "off_max_cfd_exact":
+                    t.get("off_max_cfd_exact", "") if t else "",
+                "off_n_le4mm_exact": t.get("off_n_exact", "") if t else "",
+                "off_host_cds_exact": t.get("off_host_cds_exact", "")
+                    if t else "",
+                "mit_specificity": t.get("mit_specificity_exact", "")
+                    if t else "",
+                "bulge_max_prob": t.get("bulge_max_prob", "") if t else "",
+                "bulge_max_cds_off": t.get("bulge_max_cds_off", "")
+                    if t else "",
+                "bulge_gate": t.get("bulge_gate", "") if t else "",
+                "bsai_n_sites": t.get("bsai_n_sites", "") if t else "",
+                "bsai_hit": t.get("bsai_hit", "") if t else "",
+                "spacing_to_other_selected_bp": sp_other,
+                "cfd_cap_tier_used": ("0.7" if st["cap70"] else
+                                      "0.6" if st["ok"] else ""),
+            })
 
         partner_counts = sorted(
             (p, sum(s["cocut_by_host"].get(p, 0) for s in selected))
@@ -685,7 +871,7 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
                             "is_self": "yes" if h.get("is_self") else "no",
                             "is_cocut": "yes" if h.get("is_cocut") else "no",
                         })
-        for t in pool:
+        for t in pool + bsai_excluded:
             row = {k: t.get(k, "") for k in ALL_COLS
                    if not k.endswith("_screen")}
             row["off_max_cfd_screen"] = t["off_max_cfd"]
@@ -739,6 +925,25 @@ def run_design(candidates, members, paralogs, out_dir=OUT_DIR,
             w = csv.DictWriter(fh, hit_cols, delimiter="\t")
             w.writeheader()
             w.writerows(selected_top_hit_rows)
+    if pin_guides:
+        pin_cols = [
+            "locus", "symbol", "slot_guide_no", "pinned_protospacer",
+            "pin_status", "failure_reason", "resolved_protospacer", "chrom",
+            "guide_start", "guide_end", "strand", "pam", "cut_site", "gc_pct",
+            "polyt", "pair_len", "bad_mark", "region_sel", "cds_offset_sel",
+            "in_domain", "place_rank", "coverage", "isoforms_hit", "rs2",
+            "deepspcas9", "off_max_cfd_screen", "off_max_cfd_exact",
+            "off_n_le4mm_exact", "off_host_cds_exact", "mit_specificity",
+            "bulge_max_prob", "bulge_max_cds_off", "bulge_gate",
+            "bsai_n_sites", "bsai_hit", "spacing_to_other_selected_bp",
+            "cfd_cap_tier_used",
+        ]
+        with open(out_dir / "pin_validation.tsv", "w", newline="",
+                  encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, pin_cols, delimiter="\t")
+            w.writeheader()
+            w.writerows(pin_audit_rows)
+        log(f"pin validation rows: {len(pin_audit_rows)} -> pin_validation.tsv")
     write_outputs(all_rows, sel_rows, off_rows, sum_rows, out_dir)
     log(f"done: {len(sum_rows)} TFs, {len(sel_rows)} guides, "
         f"{len(off_rows)} off-target rows")
