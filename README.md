@@ -2,7 +2,7 @@
 
 本仓库是「基于启动子 motif 反向筛选水稻 SA 合成通路候选转录因子」项目的 **方法与算法代码库**，核心任务是对候选 SA-TF 进行 CRISPR/Cas9 敲除靶点（guide）设计、T0 判型引物设计与 pYLCRISPR/Cas9 载体组装方案设计。
 
-**当前版本（2026-12-19 定稿）：`vfinal3_revision1` 主干 + fusion audit 增强层 + `vfinal4_final` 最终决策包 + `backbone_verify` 实际骨架核对**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件；全部计算侧待决策项已关闭，正式集合仍为 44 基因 / 88 条 guide；实验室提供的 pYLCRISPR/Cas9Pubi-H 骨架图谱已完成核对，见第一、五节）。
+**当前版本（2026-12-19 定稿）：`vfinal3_revision1` 主干 + fusion audit 增强层 + `vfinal4_final` 最终决策包 + `backbone_verify` 实际骨架核对 + `vector_assembler`（aleph31 载体组装器实际骨架实跑）**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计、载体组装与湿实验 QC 组件；全部计算侧待决策项已关闭，正式集合仍为 44 基因 / 88 条 guide；实验室提供的 pYLCRISPR/Cas9Pubi-H 骨架图谱已完成核对并跑通 44 个完整环状质粒组装，见第一、五节）。
 
 > **main 分支定位（2026-12-19 起）**
 >
@@ -115,6 +115,7 @@
     │       │   ├── genotyping_qc.py   # aleph31：SantaLucia NN Tm / 发夹 / 全长 3' 二聚体 QC
     │       │   ├── protocol_compat.py # wujiaqin/wuhaoyu：2014 说明书 vs 现行启动子布局对比
     │       │   ├── backbone_verify.py # SnapGene .dna 解析 + 实际骨架图谱核对（D07）
+    │       │   ├── vector_assembler.py# aleph31 Zeng 2018 完整环状质粒组装器（支持自定义骨架图谱）
     │       │   └── run_fusion_audit.py# 统一 CLI（输出只写本地 results/，不入库）
     │       └── data/                  # 公开模型/权重（cfd_data.json、rs2_model_nopos.json、deepspcas9.onnx、crispr_bulge/*.onnx）
     └── tests/
@@ -133,8 +134,8 @@
 
 ### 4.1 环境
 
-- 基础环境见 `Rice-SA-TF/environment/environment.yaml`（Python 3.11、numpy、scipy、pandas、matplotlib、pyyaml、snakemake 等）。
-- 推荐直接使用本地已有的 Python 3.12 环境；`deepspcas9.onnx` 与 `crispr_bulge/*.onnx` 为纯 NumPy 推理，不需要 GPU。
+- 基础环境见 `Rice-SA-TF/environment/environment.yaml`（Python 3.11、numpy、scipy、pandas、matplotlib、pyyaml、snakemake、biopython 等）。
+- 推荐直接使用本地已有的 Python 3.12 环境；`deepspcas9.onnx` 与 `crispr_bulge/*.onnx` 为纯 NumPy 推理，不需要 GPU；`fusion/vector_assembler.py`（aleph31 载体组装器）需要 `biopython`（已加入 environment.yaml 的 pip 依赖）。
 - 可选：CRISOT（`crisot_score.py` 与 `candidate_crisot_screen.py` 需要 `--crisot-dir` 指向本地官方 CRISOT 副本，原位于 `work/crisot/CRISOT`，不在 main）。
 
 ### 4.2 测试
@@ -142,7 +143,7 @@
 ```bash
 # 在仓库根目录执行（无本地结果数据时，依赖结果文件的测试自动 skip）
 python -m pytest Rice-SA-TF/tests -q
-# 清理后实测：80 passed, 31 skipped（纯方法代码，含 fusion audit 6 项与 backbone_verify 6 项新测试；本地提供 .dna 时集成测试额外 1 项通过）
+# 清理后实测：84 passed, 32 skipped（纯方法代码，含 fusion audit 6 项、backbone_verify 6 项与 vector_assembler 4 项新测试；本地提供 .dna/质粒模板时 2 项集成测试额外通过，共 86 passed / 30 skipped）
 # 完整数据环境（daijunwei 分支 / 本地恢复结果）主干实测：98 passed
 ```
 
@@ -223,7 +224,7 @@ python Rice-SA-TF/modules/crispr/fusion/backbone_verify.py \
 
 ### 5.3 尚未并入的路线图（按优先级）
 
-1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（2026-12-19 补充：已收到实验室提供图谱 `pYLCRISPR/Cas9Pubi-H.dna` 并完成接口/44 构建兼容性核对，见 5.4；完整质粒组装器代码尚未并入 main）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
+1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（2026-12-19 补充：已并入 `fusion/vector_assembler.py` 并支持自定义骨架图谱，已用实验室提供图谱 `pYLCRISPR/Cas9Pubi-H.dna` 实跑 44/44 构建通过，见 5.4/5.5）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
 2. **wujiaqin**：无缓存端到端逐字节重跑规范；将 bCFD 与 CRISPR-Bulge 三方会签作为发布前检查之一。
 3. **wuhaoyu**：4 盒载体 24 种盒序穷举优化与 `U3-U6a(-U6b-U6c)` 说明书兼容布局；按实际 pYL 说明书生成分步构建手册。
 4. **liu-112**：跨 guide 共同脱靶风险硬规则（同一残余切点 CFD≥0.2 的共享命中即拒绝组合），并入共敲/多靶点 Phase B 复核。
@@ -237,6 +238,27 @@ python Rice-SA-TF/modules/crispr/fusion/backbone_verify.py \
   - **与 Phase B 兼容性**：44 基因 / 88 盒配对（`B-R/2 + 2/B-L`、OsU6a+OsU6c）全部匹配；以提供图谱为骨架复用 WP3 兼容性审计逻辑重算：88/88 guide、44/44 构建 compatible，最终质粒 BsaI=0，模拟环状质粒长度 18437–18439 bp（每个较参考骨架构建 +1200 bp）。
   - **图谱 vs 参考差异**：18 个编辑事件（6 替换、7 插入共 1206 bp、5 缺失共 6 bp；净 +1200 bp）；碱基一致率 99.9269%（16407/16419，不含 gap 列），全长一致率 93.0894%（16407/17625，含 1199 bp 插入空位列）。重点：1199 bp 未注释骨架插入（uploaded 12243–13441，pCAMBIA 骨架区、T-DNA 与克隆模块之外）；HygR p.A95S（ref 1060 / uploaded 14877）；CaMV 35S promoter 及相邻区 4 个变异；ubi1 promoter 3 个变异（含模糊碱基 N @17361；Cas9 CDS 区间 0 差异）；pVS1 RepA/骨架若干 indel/SNP。
   - **D07 更新**：由“无骨架文件、不可计算核对”更新为 `USER_PROVIDED_BACKBONE_MAP_AUDITED`：Golden Gate/guide 设计部分关闭（正式集合与 Phase B 不变、无需重跑）；图谱差异位点与 BsaI 活性检测（VP-7）、受体序列验证（D17）仍列为湿实验核对项（差异核对清单见本地存档 `D07_BACKBONE_ADDENDUM.md`）。`recipient_validation_pending` 保持不变。
+
+### 5.5 aleph31 载体组装器并入与实际骨架实跑（2026-12-19 补充）
+
+- **模块**：`Rice-SA-TF/modules/crispr/fusion/vector_assembler.py`，源自 aleph31 MVP `vector_assembler_zeng2018.py`（`aleph31_pro @ df574ca`；共同作者 Aleph31），并做两项适配：
+  1. 支持任意自定义骨架图谱（SnapGene `.dna` 或 FASTA，经 `backbone_verify.load_sequence_file` 解析并把 SnapGene feature 转为 GenBank 注释），不再局限于公开 KR029109/110；
+  2. 新增 CLI：从 Phase B `build_plan.tsv` 读取 44 基因/88 盒，输出完整 `.gb/.fasta` 质粒序列及组装校验/黏端审计/菌落 PCR/测序/酶切方案表；只读模拟，结果仅写本地 results。
+- **实际骨架实跑结果**（输出在本地存档 `results/09_crispr/daijunwei/backbone_verification_20261219/aleph31_vector_assembler/`，不入库）：
+  - 以实验室提供图谱 `pYLCRISPR/Cas9Pubi-H.dna`（17619 bp）为骨架，**44/44 基因、88/88 表达盒全部组装成功并独立 Biopython 复核通过**；
+  - 最终环状质粒长度 **18437–18439 bp**（与 `backbone_verify`/WP3 模拟一致，较参考骨架构建 +1200 bp）；最终 BsaI 位点 **0**；
+  - 验证检查 **660 项全部 PASS**（长度、BsaI=0、MluI/AscI/SpeI 酶切带、SP-L1/SP-R、cassette 完整性、骨架 CDS 的 DNA+蛋白一致）；Potapov 黏端审计 44/44 PASS；88/88 formal guide 一致；
+  - 输出：`vectors/*.gb`、`vectors/*.fasta`（各 44 个）、`vector_assembly_summary.tsv/json`、`vector_assembly_verification.tsv`、`overhang_audit.tsv`、`colony_pcr_plan.tsv`、`sequencing_plan.tsv`、`digest_plan.tsv`、`backbone_used.gb`。
+- **复现命令**：
+  ```bash
+  python Rice-SA-TF/modules/crispr/fusion/vector_assembler.py \
+    --backbone-dna "<archive>/results/09_crispr/daijunwei/backbone_verification_20261219/input/pYLCRISPR_Cas9Pubi-H.dna" \
+    --plasmid-dir "<archive>/MVP代码归档/crispr_aleph31/data/plasmids" \
+    --build-plan "<archive>/results/09_crispr/daijunwei/phaseB_vfinal3_revision1/build_plan.tsv" \
+    --guides-tsv "<archive>/results/09_crispr/daijunwei/phaseA_vfinal3_revision1/vfinal3_revision1_guides_formal.tsv" \
+    --out-dir "<archive>/results/09_crispr/daijunwei/backbone_verification_20261219/aleph31_vector_assembler"
+  ```
+- 说明：`--plasmid-dir` 只需 4 个启动子模板 FASTA（KR029103/105/107/108，公开质粒序列，仅本地存档提供，不入 main）；随机/自定义骨架也可通过 FASTA 输入。正式 44 基因 / 88 条 guide 与 Phase B 表未做任何修改。
 
 ---
 
