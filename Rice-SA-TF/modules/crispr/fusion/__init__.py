@@ -19,6 +19,10 @@ the canonical vfinal3_revision1 pipeline, without relaxing any admission gate:
   audit of a user-provided pYLCRISPR/Cas9Pubi-H backbone map against the
   public reference KR029109.1 (sequence variants, BsaI Golden Gate interface,
   primer sites, CDS translation, Phase B 2-cassette compatibility).
+- ``vector_assembler.py`` (adapted from aleph31's MVP
+  ``vector_assembler_zeng2018.py``): complete Zeng 2018 Method-2 + BsaI Golden
+  Gate circular plasmid simulator/assembler with custom backbone support
+  (SnapGene ``.dna``/FASTA) and an independent Biopython re-parse verifier.
 - ``run_fusion_audit.py``: CLI orchestration; all outputs stay in the local
   data directory (never committed to main).
 """
