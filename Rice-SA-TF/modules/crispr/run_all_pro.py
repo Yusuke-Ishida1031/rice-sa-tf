@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """End-to-end Pro CRISPR-Cas9 V2 knockout vector design, assembly & verification pipeline.
 
-Delivers the optimal V2 multi-objective Pareto design across ALL 18 high-association
-SA-TF vectors (20 genes, 40 sgRNA cassettes) using Zeng et al. (2018) Method-2
+Delivers the optimal V2 multi-objective Pareto design across ALL 45
+SA-TF vectors (47 genes, 94 sgRNA cassettes) using Zeng et al. (2018) Method-2
 Overlapping PCR + BsaI Golden Gate assembly into public pYLCRISPR/Cas9Pubi-H
 (KR029109) and pYLCRISPR/Cas9Pubi-B (KR029110):
 
@@ -11,16 +11,17 @@ Overlapping PCR + BsaI Golden Gate assembly into public pYLCRISPR/Cas9Pubi-H
    - results/09_crispr/coknock_4cassette/        (COK01, COK02 — 2 x 4-cassette)
    - results/09_crispr/high_assoc_2cassette/     (SG01..SG05   — 5 x 2-cassette)
    - results/09_crispr/other_family_high_assoc/  (SG06..SG16   — 11 x 2-cassette)
+   - results/09_crispr/top3_remaining_2cassette/ (SG17..SG43   — 27 x 2-cassette)
    Each suite receives:
    - guides_selected.tsv, off_targets_selected.tsv.gz, bulge_offtargets_selected.tsv
    - vector_plan.tsv, vector_summary.tsv, primers_order.tsv
    - amplicon_primers.tsv, genotyping_qc.tsv, span_primers.tsv, vector_qc.tsv
 
 2. Complete circular expression vectors & Pro V2 analytics in `results/09_crispr/pro_design/`:
-   - vectors/{VID}_{name}_PubiH.gb/.fasta & _PubiB.gb/.fasta (36 complete plasmids)
+   - vectors/{VID}_{name}_PubiH.gb/.fasta & _PubiB.gb/.fasta (90 complete plasmids)
    - vector_assembly_verification.tsv (independent Biopython re-parse audit)
    - colony_pcr_plan.tsv, sequencing_plan.tsv, digest_plan.tsv, overhang_audit.tsv
-   - strategy_benchmark.tsv (S0..S6 x 18 vectors + 200-scenario ±30% robustness)
+   - strategy_benchmark.tsv (S0..S6 x 45 vectors + 200-scenario ±30% robustness)
    - bulge_audit_osbzip60_and_all.tsv (OsbZIP60->LOC_Os06g01320 V2 R-loop validation + S0 vs winner)
    - primers_order_master.tsv (deduplicated master oligo synthesis sheet)
 
@@ -75,6 +76,13 @@ from reference import OUT_DIR, load_transcripts, revcomp  # noqa: E402
 from target_engine import bad_marks, polyt_len, scaffold_pair_maxlen  # noqa: E402
 
 PRO_DIR = OUT_DIR / "pro_design"
+# Ordered with existing 3 suites first so their `used_order_seqs` progression stays deterministic.
+SUITES: Tuple[str, ...] = (
+    "coknock_4cassette",
+    "high_assoc_2cassette",
+    "other_family_high_assoc",
+    "top3_remaining_2cassette",
+)
 
 
 def _write_tsv(path: Path, cols: Sequence[str], rows: Sequence[dict]) -> None:
@@ -384,11 +392,15 @@ def main():
     )
     args = ap.parse_args()
 
+    specs = vop.all_vector_specs()
+    n_vectors = len(specs)
+    n_genes = sum(len(sp["genes"]) for sp in specs)
+    n_plasmids = n_vectors * 2
+    expected_span_pairs = n_genes + 1  # all target genes + COK02_Chr9_16kb
     print(
-        "[run_all_pro] Stage 1/5: V2 7-strategy Pareto optimization across 18 vectors ...",
+        f"[run_all_pro] Stage 1/5: V2 7-strategy Pareto optimization across {n_vectors} vectors ({n_genes} genes) ...",
         flush=True,
     )
-    specs = vop.all_vector_specs()
     shortlist, gene_doms, all_sum, base_sel, bio_ctx, by_locus, genome, bidx = (
         vop.prepare_enriched_candidates(specs, n_workers=args.workers)
     )
@@ -425,7 +437,7 @@ def main():
         res["winner"] = res["strategies"][chosen_strategy]
         res["robustness"] = res["robustness_by_strategy"][chosen_strategy]
 
-    print("\n[run_all_pro] === 7-STRATEGY 18-VECTOR AGGREGATE BENCHMARK ===")
+    print(f"\n[run_all_pro] === 7-STRATEGY {n_vectors}-VECTOR AGGREGATE BENCHMARK ===")
     for sname in vop.STRATEGY_NAMES:
         st = agg.get(sname)
         if not st:
@@ -609,7 +621,7 @@ def main():
                 for c in ctx.get("sq_cands_amp", {"F": [], "R": []})[d]:
                     all_oligos_to_check.add(c["seq"])
 
-    # Pre-collect ALL 20 gene spanning-deletion & COK02 16-kb tandem junction candidate pools (21 total!)
+    # Pre-collect ALL target-gene spanning-deletion & COK02 16-kb tandem junction candidate pools
     span_ctx_by_key: Dict[Tuple[str, str], dict] = {}
     for sp, res in opt_results:
         vid = sp["vector_id"]
@@ -662,7 +674,7 @@ def main():
     # Jointly pick 6 distinct pairs + shared SQ per guide (zero duplicate ordered oligos!)
     used_order_seqs: Set[str] = set()
     amp_design_by_guide: Dict[Tuple[str, int], dict] = {}
-    for suite in ("coknock_4cassette", "high_assoc_2cassette", "other_family_high_assoc"):
+    for suite in SUITES:
         for sp, res, item, c_no, gno in suite_selected_guides[suite]:
             gene = item["locus"]
             ctx = ctx_by_guide[(gene, gno)]
@@ -683,7 +695,7 @@ def main():
 
     # ------------------------------------------------------------------ Stage 3: Emit Suite Deliverables
     print(
-        "[run_all_pro] Stage 3/5: Writing standardized suite tables (coknock, high_assoc, other_family) ...",
+        f"[run_all_pro] Stage 3/5: Writing standardized suite tables ({', '.join(SUITES)}) ...",
         flush=True,
     )
     master_order_rows: List[dict] = []
@@ -700,7 +712,7 @@ def main():
         "host_locus", "host_region", "bio_host", "bio_region", "bio_weight", "tier",
     ]
 
-    for suite in ("coknock_4cassette", "high_assoc_2cassette", "other_family_high_assoc"):
+    for suite in SUITES:
         out_dir = OUT_DIR / suite
         out_dir.mkdir(parents=True, exist_ok=True)
         cand_set = base_sum_keys if suite != "other_family_high_assoc" else other_sum_keys
@@ -1031,6 +1043,13 @@ def main():
                     f"{wname} V2 (A={w['activity']},K={w['ko_efficacy']},"
                     f"S={w['bio_safety']},b1_cds={w['bulge_1bp_1mm_cds']})"
                 )
+            elif suite == "top3_remaining_2cassette":
+                risk_lbl = all_sum[genes[0]].get("paralog_offtarget_risk", "")
+                vnote = (
+                    f"single-gene 2-cassette vector (Top-3 remaining); paralog_offtarget_risk={risk_lbl}; "
+                    f"{wname} V2 (A={w['activity']},K={w['ko_efficacy']},"
+                    f"S={w['bio_safety']},b1_cds={w['bulge_1bp_1mm_cds']})"
+                )
             else:
                 nr = other_members.get(genes[0], {})
                 vnote = (
@@ -1088,18 +1107,26 @@ def main():
             flush=True,
         )
 
-    if total_span_pairs != 21:
-        print(f"  [WARNING] expected 21/21 spanning PCR pairs across 3 suites, got {total_span_pairs}", flush=True)
+    if total_span_pairs != expected_span_pairs:
+        print(
+            f"  [WARNING] expected {expected_span_pairs}/{expected_span_pairs} spanning PCR pairs "
+            f"across {len(SUITES)} suites, got {total_span_pairs}",
+            flush=True,
+        )
     else:
-        print("  [PASS] 21/21 spanning deletion PCR pairs emitted across all 3 suites!", flush=True)
+        print(
+            f"  [PASS] {expected_span_pairs}/{expected_span_pairs} spanning deletion PCR pairs "
+            f"emitted across all {len(SUITES)} suites!",
+            flush=True,
+        )
 
     # Append 17 universal oligos once to master order sheet
     for grp, name, seq in UNIVERSAL_ORDER:
         master_order_rows.append(_order(grp, "", "", "", name, seq, "published, Zeng 2018 Table 2"))
 
-    # ------------------------------------------------------------------ Stage 4: Full Vector Assembly (36 plasmids!)
+    # ------------------------------------------------------------------ Stage 4: Full Vector Assembly
     print(
-        "[run_all_pro] Stage 4/5: Assembling & verifying all 36 circular expression plasmids (Pubi-H + Pubi-B) ...",
+        f"[run_all_pro] Stage 4/5: Assembling & verifying all {n_plasmids} circular expression plasmids (Pubi-H + Pubi-B) ...",
         flush=True,
     )
     PRO_DIR.mkdir(parents=True, exist_ok=True)
@@ -1164,7 +1191,7 @@ def main():
                 })
 
     print(
-        f"[run_all_pro] Stage 4 done: 36 circular plasmids assembled & verified "
+        f"[run_all_pro] Stage 4 done: {n_plasmids} circular plasmids assembled & verified "
         f"({len(verify_rows)} checks, 0 FAIL).",
         flush=True,
     )
@@ -1194,9 +1221,9 @@ def main():
     )
     print(
         f"[run_all_pro] ALL DONE in {time.time() - t_start:.1f}s! "
-        f"winner={chosen_strategy}; span_pairs={total_span_pairs}/21; "
+        f"winner={chosen_strategy}; span_pairs={total_span_pairs}/{expected_span_pairs}; "
         f"OsbZIP60->LOC_Os06g01320 hits={len(bzip60_rows)} ({bzip_msg}); "
-        f"36 plasmids & all 3 suite deliverables ready -> {OUT_DIR}",
+        f"{n_plasmids} plasmids & all {len(SUITES)} suite deliverables ready -> {OUT_DIR}",
         flush=True,
     )
 

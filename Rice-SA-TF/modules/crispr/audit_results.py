@@ -57,7 +57,15 @@ OTHER = BASE / "other_family_high_assoc"
 OTHER_A = OTHER / "phaseA"
 COK = BASE / "coknock_4cassette"
 HA = BASE / "high_assoc_2cassette"
+TOP3_REM = BASE / "top3_remaining_2cassette"
 AUDIT_DIR = BASE / "audit"
+
+PRO_SUITES = (
+    ("coknock_4cassette", COK),
+    ("high_assoc_2cassette", HA),
+    ("other_family_high_assoc", OTHER),
+    ("top3_remaining_2cassette", TOP3_REM),
+)
 
 COK_PARTNERS = {
     "LOC_Os12g02440": "LOC_Os11g02520",
@@ -432,19 +440,21 @@ def check_primers(rep, guides_map, plan_path, order_path, amp_path, label,
             rule = "ok" if r["protospacer"][0] == PROMOTER_START_BASE[r["promoter"]] else "mismatch"
             if r["start_base_rule"] != rule:
                 fails.append((f"{vid}#{r['cassette_no']}", "start_base_rule mismatch"))
-            # digest: per-cassette internal MluI/SpeI vs note
-            body = r["protospacer"] + SGRNA_SCAFFOLD_76 + SGRNA_TERMINATOR
-            if "ACGCGT" in body and "ACTAGT" not in body:
-                exp_enzyme = "SpeI"
-            elif "ACTAGT" in body and "ACGCGT" not in body:
-                exp_enzyme = "MluI"
-            elif "ACGCGT" in body and "ACTAGT" in body:
-                exp_enzyme = "none"
-            else:
-                exp_enzyme = "MluI"
-            if f"vector digest: {exp_enzyme}" not in r["colony_pcr_note"]:
-                digest_fails.append((f"{vid}#{r['cassette_no']}",
-                                     f"digest note expects {exp_enzyme}: {r['colony_pcr_note'][:80]}"))
+            # digest: per-cassette check only for baseline notes; unified plans
+            # report vector-level digest (checked immediately below).
+            if label == "baseline":
+                body = r["protospacer"] + SGRNA_SCAFFOLD_76 + SGRNA_TERMINATOR
+                if "ACGCGT" in body and "ACTAGT" not in body:
+                    exp_enzyme = "SpeI"
+                elif "ACTAGT" in body and "ACGCGT" not in body:
+                    exp_enzyme = "MluI"
+                elif "ACGCGT" in body and "ACTAGT" in body:
+                    exp_enzyme = "none"
+                else:
+                    exp_enzyme = "MluI"
+                if f"vector digest: {exp_enzyme}" not in r["colony_pcr_note"]:
+                    digest_fails.append((f"{vid}#{r['cassette_no']}",
+                                         f"digest note expects {exp_enzyme}: {r['colony_pcr_note'][:80]}"))
         # vector-level digest for the new unified plans (baseline notes are
         # per-cassette; the special two-vector observation is reported separately)
         if label != "baseline":
@@ -717,8 +727,12 @@ def check_vectors(rep):
     rep.check("VEC-3", "VEC", "coknock_4cassette structure & summary consistency",
               len(cplan) + len(csum), cfails)
 
-    # high_assoc & other summary consistency
-    for name, folder in [("high_assoc_2cassette", HA), ("other_family_high_assoc", OTHER)]:
+    # high_assoc, other, and top3_remaining summary consistency
+    for name, folder in [
+        ("high_assoc_2cassette", HA),
+        ("other_family_high_assoc", OTHER),
+        ("top3_remaining_2cassette", TOP3_REM),
+    ]:
         if not (folder / "vector_plan.tsv").exists():
             rep.info("VEC-4-" + name, "VEC", f"{name} summary consistency", "not found (skipped)")
             continue
@@ -745,6 +759,20 @@ def check_vectors(rep):
                 sf.append((vid, "summary promoters mismatch"))
         rep.check("VEC-4-" + name, "VEC", f"{name} structure & summary consistency",
                   len(plan) + len(summ), sf)
+
+    # Full 36-gene Top-3 family coverage across COK + HA + TOP3_REM
+    if (TOP3_REM / "vector_plan.tsv").exists():
+        top3_plan_cnt = Counter()
+        for folder in (COK, HA, TOP3_REM):
+            if (folder / "vector_plan.tsv").exists():
+                for r in read_tsv(folder / "vector_plan.tsv"):
+                    top3_plan_cnt[r["candidate"]] += 1
+        t3_fails = []
+        for g in sorted(base_genes):
+            if top3_plan_cnt.get(g, 0) != 2:
+                t3_fails.append((g, f"top3 vector plan rows {top3_plan_cnt.get(g, 0)} != 2"))
+        rep.check("VEC-5", "VEC", "all 36 Top-3 baseline genes covered by COK+HA+TOP3_REM plans",
+                  len(base_genes), t3_fails)
 
 
 def check_scientific_observations(rep, base_guides, other_guides):
@@ -937,7 +965,8 @@ def _check_pro_assembled_vectors(rep):
             gb_fails.append((r["gb_file"], "AscI digest mismatch"))
         if ";".join(map(str, _digest_circular(seq, DIAG_SITES["MluI"]))) != r["mlui_frags_bp"]:
             gb_fails.append((r["gb_file"], "MluI digest mismatch"))
-    rep.check("PRO-VEC1", "VEC", "36 assembled circular .gb plasmids (len, 0 BsaI, SP-L1/R, AscI/MluI)",
+    rep.check("PRO-VEC1", "VEC",
+              f"{len(dig_rows)} assembled circular .gb plasmids (len, 0 BsaI, SP-L1/R, AscI/MluI)",
               len(dig_rows), gb_fails)
 
     if (pro_dir / "overhang_audit.tsv").exists():
@@ -956,25 +985,21 @@ def _check_pro_assembled_vectors(rep):
 
 
 def _check_pro_span(rep, genome):
-    """PRO-SPAN: verify span_primers.tsv covers all 20 target genes + COK02_Chr9_16kb (21 rows),
+    """PRO-SPAN: verify span_primers.tsv covers all Pro target genes + COK02_Chr9_16kb,
     exact genome slices, wt_product_bp <= 3000 (non-tandem), cut margins >= 80, exact copies == 1."""
     from genotyping_pro import batch_genome_exact_counts
 
+    active_suites = [(n, d) for n, d in PRO_SUITES if (d / "guides_selected.tsv").exists()]
     expected_genes = set()
-    for sdir in (COK, HA, OTHER):
-        gpath = sdir / "guides_selected.tsv"
-        if gpath.exists():
-            for r in read_tsv(gpath):
-                expected_genes.add(r["candidate"])
+    for _sname, sdir in active_suites:
+        for r in read_tsv(sdir / "guides_selected.tsv"):
+            expected_genes.add(r["candidate"])
     expected_labels = expected_genes | {"COK02_Chr9_16kb"}
+    exp_n = len(expected_labels)
 
     span_rows = []
     fails = []
-    for sname, sdir in (
-        ("coknock_4cassette", COK),
-        ("high_assoc_2cassette", HA),
-        ("other_family_high_assoc", OTHER),
-    ):
+    for sname, sdir in active_suites:
         sp = sdir / "span_primers.tsv"
         if not sp.exists():
             fails.append((sname, "missing span_primers.tsv"))
@@ -1015,8 +1040,8 @@ def _check_pro_span(rep, genome):
     missing = sorted(expected_labels - seen_labels)
     if missing:
         fails.append(("coverage", f"missing span assays ({len(missing)}): {','.join(missing[:10])}"))
-    if len(span_rows) != 21:
-        fails.append(("row_count", f"total span_primers rows={len(span_rows)} != 21"))
+    if len(span_rows) != exp_n:
+        fails.append(("row_count", f"total span_primers rows={len(span_rows)} != {exp_n}"))
 
     if oligos:
         counts = batch_genome_exact_counts(sorted(oligos), genome=genome)
@@ -1028,21 +1053,18 @@ def _check_pro_span(rep, genome):
                     fails.append((f"{lbl}:{col}", f"genome exact copies={counts.get(sq, 0)} != 1"))
 
     rep.check("PRO-SPAN", "PRO",
-              "spanning deletion primers (20 genes + COK02_Chr9_16kb, exact slice, <=3kb, 1-copy)",
-              max(len(span_rows), 21), fails,
-              note=f"rows={len(span_rows)}/21, unique_oligos={len(oligos)}")
+              f"spanning deletion primers ({len(expected_genes)} genes + COK02_Chr9_16kb, exact slice, <=3kb, 1-copy)",
+              max(len(span_rows), exp_n), fails,
+              note=f"rows={len(span_rows)}/{exp_n}, unique_oligos={len(oligos)}")
 
 
 def _check_pro_bulge(rep):
-    """PRO-BULGE: verify 0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across 3 Pro suites."""
+    """PRO-BULGE: verify 0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across active Pro suites."""
+    active_suites = [(n, d) for n, d in PRO_SUITES if (d / "guides_selected.tsv").exists()]
     all_rows = []
     fails = []
     tier_cds = Counter()
-    for sname, sdir in (
-        ("coknock_4cassette", COK),
-        ("high_assoc_2cassette", HA),
-        ("other_family_high_assoc", OTHER),
-    ):
+    for sname, sdir in active_suites:
         bp = sdir / "bulge_offtargets_selected.tsv"
         if not bp.exists():
             fails.append((sname, "missing bulge_offtargets_selected.tsv"))
@@ -1093,28 +1115,24 @@ def _check_pro_bulge(rep):
             f"1bp<=1mm={tier_cds['1bp_1mm']}, 1bp+2mm={tier_cds['1bp_2mm']}, "
             f"2bp={tier_cds['2bp']}, NGA={tier_cds['nga']}")
     rep.check("PRO-BULGE", "PRO",
-              "0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across 3 Pro suites",
+              f"0 unintended 1-bp <=1mm NGG/NAG CDS bulge off-targets across {len(active_suites)} Pro suites",
               len(all_rows), fails, note=note)
 
 
 def _check_pro_rapdb(rep):
-    """PRO-RAPDB: verify RAP-DB 2026-02-05 CDS concordance on all 40 delivered Pro guides."""
+    """PRO-RAPDB: verify RAP-DB 2026-02-05 CDS concordance on all delivered Pro guides."""
     from knockout_bio import RiceIsoformConcordance
 
+    active_suites = [(n, d) for n, d in PRO_SUITES if (d / "guides_selected.tsv").exists()]
     pro_guides = []
-    for sname, sdir in (
-        ("coknock_4cassette", COK),
-        ("high_assoc_2cassette", HA),
-        ("other_family_high_assoc", OTHER),
-    ):
-        gp = sdir / "guides_selected.tsv"
-        if gp.exists():
-            for r in read_tsv(gp):
-                pro_guides.append((sname, r))
+    for sname, sdir in active_suites:
+        for r in read_tsv(sdir / "guides_selected.tsv"):
+            pro_guides.append((sname, r))
 
+    expected_guides = 94 if (TOP3_REM / "guides_selected.tsv").exists() else 40
     fails = []
-    if len(pro_guides) != 40:
-        fails.append(("guide_count", f"delivered Pro guides={len(pro_guides)} != 40"))
+    if len(pro_guides) != expected_guides:
+        fails.append(("guide_count", f"delivered Pro guides={len(pro_guides)} != {expected_guides}"))
 
     target_loci = sorted({r["candidate"] for _, r in pro_guides})
     concord = RiceIsoformConcordance(target_loci=target_loci)
@@ -1130,7 +1148,7 @@ def _check_pro_rapdb(rep):
             ))
 
     rep.check("PRO-RAPDB", "PRO",
-              "RAP-DB 2026-02-05 CDS concordance on all 40 delivered Pro guides",
+              f"RAP-DB 2026-02-05 CDS concordance on all {len(pro_guides)} delivered Pro guides",
               len(pro_guides), fails,
               note=f"concordant={len(pro_guides) - sum(1 for k, _ in fails if k != 'guide_count')}/{len(pro_guides)}, "
                    f"ensembl_constitutive={n_constitutive}/{len(pro_guides)}")
@@ -1259,6 +1277,22 @@ def main():
         check_cross_reactivity(rep, other_amp, other_hom, "other_family")
         _check_suite_pro_qc(rep, OTHER, "other_family")
 
+    if (TOP3_REM / "vector_plan.tsv").exists():
+        t3_gmap = gno_map
+        if (TOP3_REM / "guides_selected.tsv").exists():
+            t3_guides = read_tsv(TOP3_REM / "guides_selected.tsv")
+            _guide_checks(rep, genome, tx_all, by_locus, t3_guides, base_sum,
+                          set(base_sum), "TOP3-REM")
+            if (TOP3_REM / "off_targets_selected.tsv.gz").exists():
+                check_offtarget_rows(rep, genome, tx_all, by_locus, gene_ix, t3_guides,
+                                     read_gz_tsv(TOP3_REM / "off_targets_selected.tsv.gz"),
+                                     base_sum, base_hom, set(base_sum), "TOP3-REM")
+            t3_gmap = {(g["candidate"], g["guide_no"]): g for g in t3_guides}
+        t3_amp = check_primers(rep, t3_gmap, TOP3_REM / "vector_plan.tsv", TOP3_REM / "primers_order.tsv",
+                               TOP3_REM / "amplicon_primers.tsv", "top3_remaining")
+        check_cross_reactivity(rep, t3_amp, base_hom, "top3_remaining")
+        _check_suite_pro_qc(rep, TOP3_REM, "top3_remaining")
+
     # ---- PRO ASSEMBLED VECTORS & PRO V2 AUDITS ---------------------------
     _check_pro_assembled_vectors(rep)
     if (BASE / "pro_design").exists():
@@ -1275,7 +1309,7 @@ def main():
     if args.exact:
         check_exact(rep, genome, all_guides, all_sum, gene_ix, by_locus, "ALL")
         opt_all = []
-        for sdir in (COK, HA, OTHER):
+        for _sname, sdir in PRO_SUITES:
             if (sdir / "guides_selected.tsv").exists():
                 opt_all.extend(read_tsv(sdir / "guides_selected.tsv"))
         if opt_all:

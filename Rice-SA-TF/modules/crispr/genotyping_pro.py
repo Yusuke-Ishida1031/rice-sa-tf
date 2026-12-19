@@ -66,7 +66,16 @@ def build_multi_paralog_windows(
     genome: Dict[str, str],
     pad: int = 5000,
 ) -> List[Tuple[str, str, Dict[str, List[int]]]]:
-    """Build (locus, genomic_window, 8-mer_index) for all paralogs to discriminate against."""
+    """Build (locus, genomic_window, 8-mer_index) for all paralogs to discriminate against.
+
+    Skips duplicate MSU7 annotations whose exon span physically overlaps `gene`
+    itself (e.g. `LOC_Os12g37415` and `LOC_Os12g37410` share the exact same CDS
+    at Chr12:22967916-22968353+), since self-DNA cannot be discriminated against.
+    """
+    g_isos = by_locus.get(gene, [])
+    g_chrom = g_isos[0].chrom if g_isos else ""
+    g_lo = min(e[0] for t in g_isos for e in t.exons) if g_isos else 0
+    g_hi = max(e[1] for t in g_isos for e in t.exons) if g_isos else 0
     out = []
     seen = set()
     for ploc in paralog_loci:
@@ -79,8 +88,12 @@ def build_multi_paralog_windows(
         chrom = isos[0].chrom
         if chrom not in genome:
             continue
-        lo = max(1, min(e[0] for t in isos for e in t.exons) - pad)
-        hi = min(len(genome[chrom]), max(e[1] for t in isos for e in t.exons) + pad)
+        p_lo = min(e[0] for t in isos for e in t.exons)
+        p_hi = max(e[1] for t in isos for e in t.exons)
+        if g_isos and chrom == g_chrom and p_lo <= g_hi and p_hi >= g_lo:
+            continue
+        lo = max(1, p_lo - pad)
+        hi = min(len(genome[chrom]), p_hi + pad)
         win = genome[chrom][lo - 1:hi]
         out.append((ploc, win, build_seed_index(win)))
     return out
@@ -829,9 +842,33 @@ def collect_spanning_candidates(
             prefer_subspan=r_near, min_in_subspan=near_quota,
         )["R"]
 
+    widened_tandem = False
+    if tandem_mode and not f_cands:
+        lo_w = max(1, cut_left - 1500)
+        left_w = cseq[lo_w - 1:cut_left]
+        f_w = _collect_oligos(
+            left_w, {"F": (1, max(1, len(left_w) - 80))}, paralog_windows,
+            max_per_dir=60, min_sep=4,
+        )["F"]
+        if f_w:
+            lo_g = lo_w
+            f_cands = f_w
+            widened_tandem = True
+    if tandem_mode and not r_cands:
+        hi_w = min(clen, cut_right + 1500)
+        right_w = cseq[cut_right - 1:hi_w]
+        r_w = _collect_oligos(
+            right_w, {"R": (min(len(right_w), 81), len(right_w))}, paralog_windows,
+            max_per_dir=60, min_sep=4,
+        )["R"]
+        if r_w:
+            r_cands = r_w
+            widened_tandem = True
+
     return {
         "label": label, "chrom": chrom, "cut_left": cut_left, "cut_right": cut_right,
         "span": span, "lo_g": lo_g, "max_wt_bp": max_wt_bp, "tandem_mode": tandem_mode,
+        "widened_tandem": widened_tandem,
         "f_cands": f_cands, "r_cands": r_cands,
     }
 
@@ -892,8 +929,10 @@ def select_spanning_from_candidates(sctx: Optional[dict], unique_counts: dict) -
                 del_bp = wt_bp - span
                 if not tandem_mode and (wt_bp < 300 or wt_bp > max_wt_bp):
                     continue
-                if tandem_mode and not (350 <= del_bp <= 1300):
-                    continue
+                if tandem_mode:
+                    max_del = 1800 if sctx.get("widened_tandem") else 1300
+                    if not (350 <= del_bp <= max_del):
+                        continue
                 dtm = abs(fc["tm"] - rc["tm"])
                 if dtm > max_dtm:
                     continue

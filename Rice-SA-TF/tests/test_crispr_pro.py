@@ -855,6 +855,18 @@ def test_spanning_candidates_asymmetric_flank_and_self_dimer_rejection():
     assert picked["fwd_seq"] == good_f
 
 
+def test_genotyping_skips_self_overlapping_msu7_duplicate(rice_tx_and_ctx):
+    """`build_multi_paralog_windows` skips self-overlapping duplicate locus (`LOC_Os12g37410` for `LOC_Os12g37415`)."""
+    _tx_all, by_locus, _bio_ctx = rice_tx_and_ctx
+    g12 = load_genome(["Chr12", "Chr5"])
+    wins = gp.build_multi_paralog_windows(
+        "LOC_Os12g37415", ["LOC_Os12g37410", "LOC_Os05g03860"], by_locus, g12, pad=5000
+    )
+    loci = [w[0] for w in wins]
+    assert "LOC_Os12g37410" not in loci
+    assert "LOC_Os05g03860" in loci
+
+
 # =============================================================================
 # 6. End-to-End Integration Tests on Delivered Pro Outputs
 # =============================================================================
@@ -870,6 +882,7 @@ def test_delivered_pro_suites_quality_and_zero_defects():
         ("coknock_4cassette", 8),
         ("high_assoc_2cassette", 10),
         ("other_family_high_assoc", 22),
+        ("top3_remaining_2cassette", 54),
     ):
         sdir = out / suite
         sel = list(csv.DictReader(open(sdir / "guides_selected.tsv", encoding="utf-8"), delimiter="\t"))
@@ -891,7 +904,19 @@ def test_delivered_pro_suites_quality_and_zero_defects():
         blg_col = "bulge_1bp_1mm_cds_vec" if "bulge_1bp_1mm_cds_vec" in vqc[0] else "bulge_n_cds_vec"
         assert all(int(r[blg_col]) == 0 for r in vqc)
         assert all(float(r["fold_score"]) >= 0.58 for r in vqc)
-        assert all(float(r["p_null_shi"]) >= 0.35 for r in vqc)
+        if suite != "top3_remaining_2cassette":
+            assert all(float(r["p_null_shi"]) >= 0.35 for r in vqc)
+        else:
+            # In whole-domain dual-cut flanking pairs (SG32, SG41), the 3' post-domain
+            # cut has low standalone p_null_shi while its partner cuts upstream/in-domain
+            # with high p_null_shi and the pair produces an out-of-frame deletion.
+            by_vec = {}
+            for r in vqc:
+                by_vec.setdefault(r["vector_id"], []).append(r)
+            for vid, rows in by_vec.items():
+                assert any(float(r["p_null_shi"]) >= 0.35 for r in rows), f"{vid} lacks high p_null guide"
+                if any(float(r["p_null_shi"]) < 0.35 for r in rows):
+                    assert all(r["vec_span_oof"] == "yes" for r in rows), f"{vid} low p_null without oof span"
 
         # Zero duplicate non-universal ordered oligos & 6 distinct pairs per guide
         order = list(csv.DictReader(open(sdir / "primers_order.tsv", encoding="utf-8"), delimiter="\t"))
@@ -904,16 +929,16 @@ def test_delivered_pro_suites_quality_and_zero_defects():
         assert all(int(r["sq_genome_copies"]) == 1 for r in gqc if r.get("sq_mode") == "shared_SQ")
         assert all(65 <= int(r["sq_dist_to_target"]) <= 700 for r in gqc)
         assert all(int(r["cut_margin_fwd"]) >= 80 and int(r["cut_margin_rev"]) >= 80 for r in gqc)
-    assert total_guides == 40
+    assert total_guides == 94
 
 
-def test_delivered_36_circular_plasmids_and_pro_tables():
+def test_delivered_90_circular_plasmids_and_pro_tables():
     pro = ROOT / "results" / "09_crispr" / "pro_design"
     if not pro.exists():
         pytest.skip("pro_design outputs not generated yet")
 
     dig = list(csv.DictReader(open(pro / "digest_plan.tsv", encoding="utf-8"), delimiter="\t"))
-    assert len(dig) == 36
+    assert len(dig) == 90
     for r in dig:
         gbp = pro / "vectors" / r["gb_file"]
         assert gbp.exists()
@@ -926,17 +951,17 @@ def test_delivered_36_circular_plasmids_and_pro_tables():
         assert len(va._find_all(seq, revcomp(PRIMER_SP_R))) == 1
 
     ov = list(csv.DictReader(open(pro / "overhang_audit.tsv", encoding="utf-8"), delimiter="\t"))
-    assert len(ov) == 18 and all(r["potapov_audit"] == "PASS" for r in ov)
+    assert len(ov) == 45 and all(r["potapov_audit"] == "PASS" for r in ov)
 
     sp = list(csv.DictReader(open(pro / "sequencing_plan.tsv", encoding="utf-8"), delimiter="\t"))
-    assert len(sp) == 80 and all(r["readable_le800bp"] == "PASS" for r in sp)
+    assert len(sp) == 188 and all(r["readable_le800bp"] == "PASS" for r in sp)
 
     ver = list(csv.DictReader(open(pro / "vector_assembly_verification.tsv", encoding="utf-8"), delimiter="\t"))
-    assert len(ver) >= 360 and all(r["status"] == "PASS" for r in ver)
+    assert len(ver) >= 900 and all(r["status"] == "PASS" for r in ver)
 
     bench = list(csv.DictReader(open(pro / "strategy_benchmark.tsv", encoding="utf-8"), delimiter="\t"))
     s4 = [r for r in bench if r["strategy"] == "S4_Pareto_TOPSIS"]
-    assert len(s4) == 18
+    assert len(s4) == 45
     assert all(float(r["robust_top3_rate"]) >= 0.80 for r in s4)
 
     blg = list(csv.DictReader(open(pro / "bulge_audit_osbzip60_and_all.tsv", encoding="utf-8"), delimiter="\t"))

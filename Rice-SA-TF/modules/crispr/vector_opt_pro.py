@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Next-generation multi-strategy CRISPR-Cas9 rice knockout vector optimizer (V2).
 
-Designs and compares 7 competing optimization strategies across ALL 18
-high-association SA-TF knockout vectors (20 genes, 40 sgRNA cassettes):
+Designs and compares 7 competing optimization strategies across ALL 45
+SA-TF knockout vectors (47 genes, 94 sgRNA cassettes):
 - Suite 1 (`coknock_4cassette`): COK01 (12g02440/11g02520), COK02 (09g25060/09g25070)
 - Suite 2 (`high_assoc_2cassette`): SG01-SG05 (5 Top-3 family >=3-target TFs)
 - Suite 3 (`other_family_high_assoc`): SG06-SG16 (11 other-family >=3-target TFs)
+- Suite 4 (`top3_remaining_2cassette`): SG17-SG43 (27 remaining Top-3 family TFs)
 
 V2 Upgrades:
 1. Schema-versioned fold (`v2_turner2004_uuuu`) and bulge
@@ -210,8 +211,40 @@ OTHER_GENES = [
     "LOC_Os12g10630",
 ]
 
+# Remaining 27 Top-3 family (WRKY / AP2/ERF / bZIP) genes from candidate_summary.tsv
+# ordered by (-top20_target_count, locus): SG17-SG26 (n_targets=2), SG27-SG43 (n_targets=1)
+REM_TOP3_GENES = [
+    "LOC_Os01g54890",  # SG17 (n_targets=2)
+    "LOC_Os02g16680",  # SG18 (n_targets=2)
+    "LOC_Os03g08470",  # SG19 (n_targets=2)
+    "LOC_Os03g20310",  # SG20 (n_targets=2)
+    "LOC_Os06g50310",  # SG21 (n_targets=2)
+    "LOC_Os07g42510",  # SG22 (n_targets=2)
+    "LOC_Os08g07970",  # SG23 (n_targets=2)
+    "LOC_Os12g32250",  # SG24 (n_targets=2)
+    "LOC_Os12g37415",  # SG25 (n_targets=2)
+    "LOC_Os12g40920",  # SG26 (n_targets=2)
+    "LOC_Os01g40260",  # SG27 (n_targets=1)
+    "LOC_Os01g53040",  # SG28 (n_targets=1)
+    "LOC_Os02g03960",  # SG29 (n_targets=1)
+    "LOC_Os02g10860",  # SG30 (n_targets=1)
+    "LOC_Os03g08460",  # SG31 (n_targets=1)
+    "LOC_Os03g08490",  # SG32 (n_targets=1)
+    "LOC_Os03g21710",  # SG33 (n_targets=1)
+    "LOC_Os06g07030",  # SG34 (n_targets=1)
+    "LOC_Os06g09390",  # SG35 (n_targets=1)
+    "LOC_Os07g40570",  # SG36 (n_targets=1)
+    "LOC_Os07g44950",  # SG37 (n_targets=1, OsbZIP60)
+    "LOC_Os07g48820",  # SG38 (n_targets=1)
+    "LOC_Os08g43090",  # SG39 (n_targets=1)
+    "LOC_Os09g28310",  # SG40 (n_targets=1)
+    "LOC_Os11g02480",  # SG41 (n_targets=1)
+    "LOC_Os11g06170",  # SG42 (n_targets=1)
+    "LOC_Os12g13170",  # SG43 (n_targets=1)
+]
 
-def all_vector_specs() -> List[dict]:
+
+def all_vector_specs(include_remaining_top3: bool = True) -> List[dict]:
     specs = list(COK_VECTORS)
     for i, g in enumerate(HA_GENES, 1):
         specs.append({
@@ -225,6 +258,13 @@ def all_vector_specs() -> List[dict]:
             "genes": [g], "promoters": ["OsU6a", "OsU6c"],
             "note": "single-gene 2-cassette vector (other-family >=3-target TF)",
         })
+    if include_remaining_top3:
+        for i, g in enumerate(REM_TOP3_GENES, 17):
+            specs.append({
+                "vector_id": f"SG{i:02d}", "suite": "top3_remaining_2cassette",
+                "genes": [g], "promoters": ["OsU6a", "OsU6c"],
+                "note": "single-gene 2-cassette vector (Top-3 family remaining TF)",
+            })
     return specs
 
 
@@ -377,8 +417,8 @@ def load_or_build_bulge_cache(
 # Candidate Pool Preparation & Full V2 Biophysics Annotation
 # =============================================================================
 
-def _load_summary_and_candidates():
-    """Load candidate_summary + guides_all_scored + baseline guides_selected for all 20 genes."""
+def _load_summary_and_candidates(target_genes: Optional[Set[str]] = None):
+    """Load candidate_summary + guides_all_scored + baseline guides_selected for target genes."""
     base_sum = {r["candidate"]: r for r in csv.DictReader(
         open(OUT_DIR / "candidate_summary.tsv", encoding="utf-8"), delimiter="\t")}
     other_sum = {r["candidate"]: r for r in csv.DictReader(
@@ -397,7 +437,8 @@ def _load_summary_and_candidates():
     for v in baseline_by_gene.values():
         v.sort(key=lambda x: int(x["guide_no"]))
 
-    all_genes = set(all_sum) & {g for v in all_vector_specs() for g in v["genes"]}
+    wanted = target_genes if target_genes is not None else {g for v in all_vector_specs() for g in v["genes"]}
+    all_genes = set(all_sum) & wanted
     cands_by_gene: Dict[str, List[dict]] = {g: [] for g in all_genes}
     for path in (
         OUT_DIR / "guides_all_scored.tsv.gz",
@@ -431,9 +472,10 @@ def prepare_enriched_candidates(
     pfam = load_pfam()
     genome = load_genome([f"Chr{i}" for i in range(1, 13)])
     bio_ctx = otp.RiceBioContext(tx_all, by_locus)
-    all_sum, baseline_by_gene, raw_by_gene = _load_summary_and_candidates()
+    target_genes = {g for sp in specs for g in sp["genes"]}
+    all_sum, baseline_by_gene, raw_by_gene = _load_summary_and_candidates(target_genes=target_genes)
 
-    # True protein-space merged domains across ALL isoforms of all 20 target genes
+    # True protein-space merged domains across ALL isoforms of all target genes
     all_target_isoforms = {ti.isoform for g in raw_by_gene for ti in by_locus[g]}
     ipr_all = kb.load_all_interpro_domains(target_models=all_target_isoforms)
     iso_conc = kb.RiceIsoformConcordance(target_loci=sorted(raw_by_gene))
@@ -1495,7 +1537,7 @@ def optimize_one_vector(
 
 
 def summarize_strategy_comparison(results: Sequence[dict]) -> Dict[str, dict]:
-    """Compute 18-vector aggregate summary metrics for all 7 strategies."""
+    """Compute multi-vector aggregate summary metrics for all 7 strategies."""
     summary: Dict[str, dict] = {}
     for sname in STRATEGY_NAMES:
         recs = [r["strategies"][sname] for r in results if r["strategies"].get(sname) is not None]
@@ -1543,7 +1585,7 @@ def summarize_strategy_comparison(results: Sequence[dict]) -> Dict[str, dict]:
 
 
 def run_benchmark_only(n_workers: int = 12):
-    """Run full 7-strategy V2 benchmark across all 18 vectors and print comparison."""
+    """Run full 7-strategy V2 benchmark across all configured vectors and print comparison."""
     specs = all_vector_specs()
     shortlist, gene_doms, all_sum, base_sel, bio_ctx, by_locus, genome, bidx = (
         prepare_enriched_candidates(specs, n_workers=n_workers)
@@ -1574,7 +1616,7 @@ def run_benchmark_only(n_workers: int = 12):
         print(f"   {w_str}")
 
     agg = summarize_strategy_comparison(results)
-    print("\n=== 7-STRATEGY 18-VECTOR AGGREGATE COMPARISON ===")
+    print(f"\n=== 7-STRATEGY {len(specs)}-VECTOR AGGREGATE COMPARISON ===")
     for sname, st in agg.items():
         print(
             f"{sname:22s} A={st['activity_mean']:.4f} K={st['ko_mean']:.4f} "
