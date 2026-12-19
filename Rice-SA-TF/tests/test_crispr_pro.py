@@ -981,3 +981,35 @@ def test_delivered_90_circular_plasmids_and_pro_tables():
         if bsz == 1 and mm <= 1 and pcls in ("NGG", "NAG"):
             s4_cds_blg.append(r)
     assert len(s4_cds_blg) == 0
+
+
+def test_delivered_45_snapgene_pubih_plasmids():
+    sg_dir = ROOT / "results" / "09_crispr" / "pro_design" / "snapgene_PubiH"
+    if not sg_dir.exists():
+        pytest.skip("snapgene_PubiH outputs not generated yet")
+
+    dig = list(csv.DictReader(open(sg_dir / "digest_plan_sg_pubih.tsv", encoding="utf-8"), delimiter="\t"))
+    assert len(dig) == 45
+    assert len(list((sg_dir / "vectors").glob("*.gb"))) == 45
+    assert len(list((sg_dir / "vectors").glob("*.fasta"))) == 45
+
+    for r in dig:
+        gbp = sg_dir / "vectors" / r["gb_file"]
+        rec = SeqIO.read(str(gbp), "genbank")
+        seq = str(rec.seq).upper()
+        assert len(seq) == int(r["length_bp"])
+        assert len(va._find_circular_sites(seq, "GGTCTC")) == 0
+        assert len(va._find_circular_sites(seq, "GAGACC")) == 0
+        assert len(va._find_circular_sites(seq, "GGCGCGCC")) == 2
+        assert len(va._find_all(seq, PRIMER_SP_L1)) == 1
+        assert len(va._find_all(seq, revcomp(PRIMER_SP_R))) == 1
+        assert seq.count("N") == 1  # single ambiguous base preserved verbatim from input .dna
+
+    ov = list(csv.DictReader(open(sg_dir / "overhang_audit_sg_pubih.tsv", encoding="utf-8"), delimiter="\t"))
+    assert len(ov) == 45 and all(r["potapov_audit"] == "PASS" for r in ov)
+
+    sp = list(csv.DictReader(open(sg_dir / "sequencing_plan_sg_pubih.tsv", encoding="utf-8"), delimiter="\t"))
+    assert len(sp) == 94 and all(r["readable_le800bp"] == "PASS" for r in sp)
+
+    ver = list(csv.DictReader(open(sg_dir / "vector_assembly_verification_sg_pubih.tsv", encoding="utf-8"), delimiter="\t"))
+    assert len(ver) == 679 and all(r["status"] == "PASS" for r in ver)
