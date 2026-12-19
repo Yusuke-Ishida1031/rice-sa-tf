@@ -4,8 +4,10 @@
 This subpackage integrates audited components contributed by team MVPs into
 the canonical vfinal3_revision1 pipeline, without relaxing any admission gate:
 
-- ``bcfd.py`` (adapted from wujiaqin's MVP ``bulge_off_target.py``):
-  transparent genome-wide bulge-extended CFD (bCFD) cross-audit.
+- ``bcfd.py`` (adapted from wujiaqin's MVP ``bulge_off_target.py`` and
+  ``bulge_audit.py``; author May-597): transparent genome-wide bulge-extended
+  CFD (bCFD) cross-audit plus a regional brute-force cross-check
+  (``scan_region_bruteforce``).
 - ``isoform.py`` (adapted from aleph31's MVP ``knockout_bio.RiceIsoformConcordance``):
   RAP-DB 2026-02-05 + Ensembl Plants 57 + PRJDB13649 multi-annotation
   isoform concordance audit.

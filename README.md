@@ -143,7 +143,7 @@
 ```bash
 # 在仓库根目录执行（无本地结果数据时，依赖结果文件的测试自动 skip）
 python -m pytest Rice-SA-TF/tests -q
-# 清理后实测：84 passed, 32 skipped（纯方法代码，含 fusion audit 6 项、backbone_verify 6 项与 vector_assembler 4 项新测试；本地提供 .dna/质粒模板时 2 项集成测试额外通过，共 86 passed / 30 skipped）
+# 清理后实测：85 passed, 32 skipped（纯方法代码，含 fusion audit 7 项、backbone_verify 6 项与 vector_assembler 4 项新测试；本地提供 .dna/质粒模板时 2 项集成测试额外通过，共 87 passed / 30 skipped）
 # 完整数据环境（daijunwei 分支 / 本地恢复结果）主干实测：98 passed
 ```
 
@@ -205,7 +205,7 @@ python Rice-SA-TF/modules/crispr/fusion/backbone_verify.py \
 
 | 模块 | 贡献来源 | 功能 | 是否改变主干准入 |
 |---|---|---|---|
-| `fusion/bcfd.py` | **wujiaqin**（`bulge_off_target.py` 的 `BulgeScanner` 与 bCFD 评分） | Cas-OFFinder 式全基因组 RNA/DNA bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 扩展评分；作为独立 second-model 交叉审计，标出 >0.6 / 0.5–0.6 的 guide | 否（只读审计；不作为唯一准入） |
+| `fusion/bcfd.py` | **wujiaqin（May-597）**（`bulge_off_target.py` 的 `BulgeScanner`/bCFD 评分 + `bulge_audit.py` 的区域 brute-force 交叉核查） | Cas-OFFinder 式全基因组 RNA/DNA bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 扩展评分；`scan_region_bruteforce` 提供无索引区域穷举对照；作为独立 second-model 交叉审计，标出 >0.6 / 0.5–0.6 的 guide | 否（只读审计；不作为唯一准入） |
 | `fusion/isoform.py` | **aleph31**（`knockout_bio.RiceIsoformConcordance`） | 用 RAP-DB 2026-02-05 外显子 + Ensembl Plants 57 CDS + PRJDB13649 表达加权，对 88 条正式 guide 的切点做跨注释剪接体一致性审计 | 否（只读审计，差异列入人工复核） |
 | `fusion/genotyping_qc.py` | **aleph31**（`knockout_bio.py` DNA_NN4 热力学 + `genotyping_pro._oligo_thermo_ok` 阈值） | SantaLucia & Hicks 2004 NN Tm（含盐/Mg 校正）、全长反平行发夹、全长 3′-锚定自/异二聚体 QC；审计 524 行 amplicon primers | 否（Phase B 引物质控信号） |
 | `fusion/protocol_compat.py` | **wujiaqin**（`pyl_docx_vectors.py` 的 2014 说明书 U3–U6a 规则）+ **wuhaoyu**（说明书兼容启动子布局） | 逐基因比较现行 OsU6a–OsU6c 与 2014 单子叶说明书 OsU3–OsU6a 的 19/20 nt 规则差异，量化 VP-1 待确认项影响 | 否（信息性对比） |
@@ -225,7 +225,7 @@ python Rice-SA-TF/modules/crispr/fusion/backbone_verify.py \
 ### 5.3 尚未并入的路线图（按优先级）
 
 1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（2026-12-19 补充：已并入 `fusion/vector_assembler.py` 并支持自定义骨架图谱，已用实验室提供图谱 `pYLCRISPR/Cas9Pubi-H.dna` 实跑 44/44 构建通过，见 5.4/5.5）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
-2. **wujiaqin**：无缓存端到端逐字节重跑规范；将 bCFD 与 CRISPR-Bulge 三方会签作为发布前检查之一。
+2. **wujiaqin（May-597）**：无缓存端到端逐字节重跑规范；将 bCFD 与 CRISPR-Bulge 三方会签作为发布前检查之一（2026-12-19 补充：`bulge_audit.py` 的区域 brute-force 交叉核查 `scan_region_bruteforce` 已并入 `fusion/bcfd.py` 并加测试）。
 3. **wuhaoyu**：4 盒载体 24 种盒序穷举优化与 `U3-U6a(-U6b-U6c)` 说明书兼容布局；按实际 pYL 说明书生成分步构建手册。
 4. **liu-112**：跨 guide 共同脱靶风险硬规则（同一残余切点 CFD≥0.2 的共享命中即拒绝组合），并入共敲/多靶点 Phase B 复核。
 
