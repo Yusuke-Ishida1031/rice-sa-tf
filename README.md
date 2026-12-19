@@ -2,7 +2,7 @@
 
 本仓库是「基于启动子 motif 反向筛选水稻 SA 合成通路候选转录因子」项目的 **方法与算法代码库**，核心任务是对候选 SA-TF 进行 CRISPR/Cas9 敲除靶点（guide）设计、T0 判型引物设计与 pYLCRISPR/Cas9 载体组装方案设计。
 
-**当前版本（2026-12-19 定稿）：`vfinal3_revision1` 主干 + fusion audit 增强层 + `vfinal4_final` 最终决策包**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件；全部计算侧待决策项已关闭，正式集合仍为 44 基因 / 88 条 guide，见第一、五节）。
+**当前版本（2026-12-19 定稿）：`vfinal3_revision1` 主干 + fusion audit 增强层 + `vfinal4_final` 最终决策包 + `backbone_verify` 实际骨架核对**（吸收 aleph31 / wujiaqin 等 MVP 的独立审计与湿实验 QC 组件；全部计算侧待决策项已关闭，正式集合仍为 44 基因 / 88 条 guide；实验室提供的 pYLCRISPR/Cas9Pubi-H 骨架图谱已完成核对，见第一、五节）。
 
 > **main 分支定位（2026-12-19 起）**
 >
@@ -68,7 +68,7 @@
   - 最终状态：94 槽位 = **approved 85 / conditional 3 / no_valid_design 6**；47 基因 = **approved 41 / conditional 3 / no_valid_design 3**；**0 个 `review_required`**；正式 Phase B 仍为 **44 基因 / 88 条 guide**（与 vfinal3_revision1 逐字节一致）。
 - **3 个 `conditional` 槽位**（`LOC_Os02g03960 g2`、`LOC_Os11g02520 g2`、`LOC_Os12g02440 g2`）保留为已纳入 Phase B 的辅助设计，条件标注不变。
 - **载体/引物协议统一按 2018 发布版协议 + 项目现行约定**：2 盒 `OsU6a(LacZ)—OsU6c`、4 盒 `OsU6a→OsU6c→OsU3→OsU6b`；Pps/Pgs（2018 Table 2/3）、SP-L1/L2/R、菌落 PCR、MluI/SpeI（2018 亦允许 AscI）均按现行流程；不采用 2014-07-05 旧讲义 `U3—U6a`；VP-1/3/4/5/6 关闭，VP-7（BsaI 活性检测）保留为湿实验前置 SOP。
-- **无骨架文件**：无法完成物理质粒版本核对与环状质粒模拟组装；D07 保留为湿实验前按实际质粒核对项，其余计算设计不受影响。
+- **实际骨架核对（2026-12-19 补充更新）**：已收到实验室提供的 `pYLCRISPR/Cas9Pubi-H.dna` 图谱文件（SnapGene 二进制，17619 bp），通过新增 `fusion/backbone_verify.py` 完成核对（见 5.4）：其 Golden Gate 克隆接口（BsaI B-L/B-R、689 bp stuffer、黏端 `CGAG/CGGT`、侧翼 ±200 bp）与公开参考 KR029109.1 逐碱基一致，44 个双盒构建 / 88 条 guide 兼容性保持（用提供图谱重算 44/44 compatible、最终质粒 BsaI=0）；图谱与参考存在 18 个编辑事件 / 净 +1200 bp 差异（1199 bp 骨架插入、HygR p.A95S、CaMV 35S 与 ubi1 启动子变异及 ubi1 模糊碱基 N 等），D07 更新为“Golden Gate 设计部分关闭、差异位点待湿实验核对”（见 5.4 清单）；正式 44 基因 / 88 条 guide 与 Phase B 表未改动。
 - **fusion audit 发现处理（只读信号，不改正式集合，均记入 T0 优先 watchlist）**：bCFD 12 条 >0.6（10 基因，最高 0.7828）/ 30 watch 保留原正式集，bCFD 未校准不新增硬门控（D13）；RAP-DB 4 条 discordant（`LOC_Os03g08490 g1/g2`、`LOC_Os09g24820 g1/g2`）按 MSU7 主注释保留并列为 T0 优先验证（D14）；36 行引物热力学提示保留现有引物、列为下单前优先核对（D15）。
 - **受体材料验证**：所有槽位继续保留 `recipient_validation_pending`（无受体材料序列，不能以参考基因组代替）；功能/表型为注释层面推断，需湿实验验证。
 - **无需重跑 Phase A/B**：最终决策未改变 44/88 正式集合与 Phase B 引物；已重跑 fusion audit 与全量测试（74 passed / 30 skipped）。
@@ -114,6 +114,7 @@
     │       │   ├── isoform.py         # aleph31：RAP-DB 2026 / Ensembl 57 / PRJDB13649 剪接体一致性
     │       │   ├── genotyping_qc.py   # aleph31：SantaLucia NN Tm / 发夹 / 全长 3' 二聚体 QC
     │       │   ├── protocol_compat.py # wujiaqin/wuhaoyu：2014 说明书 vs 现行启动子布局对比
+    │       │   ├── backbone_verify.py # SnapGene .dna 解析 + 实际骨架图谱核对（D07）
     │       │   └── run_fusion_audit.py# 统一 CLI（输出只写本地 results/，不入库）
     │       └── data/                  # 公开模型/权重（cfd_data.json、rs2_model_nopos.json、deepspcas9.onnx、crispr_bulge/*.onnx）
     └── tests/
@@ -141,7 +142,7 @@
 ```bash
 # 在仓库根目录执行（无本地结果数据时，依赖结果文件的测试自动 skip）
 python -m pytest Rice-SA-TF/tests -q
-# 清理后实测：74 passed, 30 skipped（纯方法代码，含 fusion audit 6 项新测试）
+# 清理后实测：80 passed, 31 skipped（纯方法代码，含 fusion audit 6 项与 backbone_verify 6 项新测试；本地提供 .dna 时集成测试额外 1 项通过）
 # 完整数据环境（daijunwei 分支 / 本地恢复结果）主干实测：98 passed
 ```
 
@@ -181,6 +182,14 @@ python Rice-SA-TF/modules/crispr/phaseB_audit.py
 python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
   --rice-root "<archive>/Rice-SA-TF" \
   --steps bcfd,isoform,genotyping,protocol --workers 8
+
+# 6) 实际骨架图谱核对（SnapGene .dna / FASTA；只读审计，输出仅写本地 results）
+python Rice-SA-TF/modules/crispr/fusion/backbone_verify.py \
+  --backbone-dna "<path>/pYLCRISPR Cas9Pubi-H.dna" \
+  --reference-fasta "<archive>/results/sensitivity_v1.1/wp3_backbone_provenance/reference_backbone.fasta" \
+  --build-plan "<archive>/results/09_crispr/daijunwei/phaseB_vfinal3_revision1/build_plan.tsv" \
+  --guides-tsv "<archive>/results/09_crispr/daijunwei/phaseA_vfinal3_revision1/vfinal3_revision1_guides_formal.tsv" \
+  --out-dir "<archive>/results/09_crispr/daijunwei/backbone_verification_20261219"
 ```
 
 说明：不同脚本的具体参数/输出目录以各模块顶部 docstring 为准；`vfinal3r1_*` 脚本是本次正式版本的审计与复审记录入口。**请勿把运行产生的 `results/`、`database/`、`logs/` 等再提交到 main。**
@@ -214,10 +223,20 @@ python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
 
 ### 5.3 尚未并入的路线图（按优先级）
 
-1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（适配实验室 `pYLCRISPR/Cas9-MH/B` 骨架后并入）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
+1. **aleph31**：`vector_assembler_zeng2018.py` 完整环状质粒模拟组装 + Biopython 独立复核（2026-12-19 补充：已收到实验室提供图谱 `pYLCRISPR/Cas9Pubi-H.dna` 并完成接口/44 构建兼容性核对，见 5.4；完整质粒组装器代码尚未并入 main）；`offtarget_pro.py` 的 1.28 亿位点 CSR 1-bp/2-bp/NGA 完备 bulge + CRISPRoff R-loop 热力学；`vector_opt_pro.py` 7 策略 Nash-Pareto + 200 场景 ±30% 权重扰动（仅限 gate-pass 候选内排序）；`genotyping_pro.py` 全基因组单拷贝、旁系 3′-端特异性、跨切口缺失 PCR（本轮先并入 Tm/发夹/二聚体 QC）。
 2. **wujiaqin**：无缓存端到端逐字节重跑规范；将 bCFD 与 CRISPR-Bulge 三方会签作为发布前检查之一。
 3. **wuhaoyu**：4 盒载体 24 种盒序穷举优化与 `U3-U6a(-U6b-U6c)` 说明书兼容布局；按实际 pYL 说明书生成分步构建手册。
 4. **liu-112**：跨 guide 共同脱靶风险硬规则（同一残余切点 CFD≥0.2 的共享命中即拒绝组合），并入共敲/多靶点 Phase B 复核。
+
+### 5.4 实际骨架图谱核对（`backbone_verify`，2026-12-19 补充）
+
+- **模块**：`Rice-SA-TF/modules/crispr/fusion/backbone_verify.py`（纯 Python，无第三方依赖）：解析 SnapGene 二进制 `.dna`（序列、feature、引物、Notes 元数据）或 FASTA；环状旋转对齐参考序列并输出精确编辑事件；核查 BsaI Golden Gate 接口、项目引物结合位点、CDS 翻译/模糊碱基、Phase B 双盒构建兼容性。只读审计，输出只写本地 results，不入库。
+- **输入文件**：实验室提供的 `pYLCRISPR Cas9Pubi-H.dna`（归档副本 SHA256 `4b1dd9ed5721122c7c02d3d43f3ad4021bcde0bf6f8a1a8ac0ca27176eff3365`；17619 bp；SnapGene 元数据 Created 2021-03-23 / LastModified 2021-05-11 / Type Synthetic / `ConfirmedExperimentally=0`）；公开参考为 GenBank KR029109.1（16419 bp）。
+- **核对结论**（完整报告见本地存档 `results/09_crispr/daijunwei/backbone_verification_20261219/` 的 `BACKBONE_VERIFICATION_REPORT.md` 与 `D07_BACKBONE_ADDENDUM.md`，不入库）：
+  - **Golden Gate 克隆接口与参考完全一致**：全序列恰好 2 个 BsaI 位点（B-L `GAGACC` @5222，B-R `GGTCTC` @5899），689 bp stuffer 与侧翼 ±200 bp 逐碱基一致，黏端 `CGAG/CGGT` 一致；克隆模块内部差异 0；SP-L1/SP-R/Cas9-f/Cas9-r 结合位点保持。
+  - **与 Phase B 兼容性**：44 基因 / 88 盒配对（`B-R/2 + 2/B-L`、OsU6a+OsU6c）全部匹配；以提供图谱为骨架复用 WP3 兼容性审计逻辑重算：88/88 guide、44/44 构建 compatible，最终质粒 BsaI=0，模拟环状质粒长度 18437–18439 bp（每个较参考骨架构建 +1200 bp）。
+  - **图谱 vs 参考差异**：18 个编辑事件（6 替换、7 插入共 1206 bp、5 缺失共 6 bp；净 +1200 bp）；碱基一致率 99.9269%（16407/16419，不含 gap 列），全长一致率 93.0894%（16407/17625，含 1199 bp 插入空位列）。重点：1199 bp 未注释骨架插入（uploaded 12243–13441，pCAMBIA 骨架区、T-DNA 与克隆模块之外）；HygR p.A95S（ref 1060 / uploaded 14877）；CaMV 35S promoter 及相邻区 4 个变异；ubi1 promoter 3 个变异（含模糊碱基 N @17361；Cas9 CDS 区间 0 差异）；pVS1 RepA/骨架若干 indel/SNP。
+  - **D07 更新**：由“无骨架文件、不可计算核对”更新为 `USER_PROVIDED_BACKBONE_MAP_AUDITED`：Golden Gate/guide 设计部分关闭（正式集合与 Phase B 不变、无需重跑）；图谱差异位点与 BsaI 活性检测（VP-7）、受体序列验证（D17）仍列为湿实验核对项（差异核对清单见本地存档 `D07_BACKBONE_ADDENDUM.md`）。`recipient_validation_pending` 保持不变。
 
 ---
 
