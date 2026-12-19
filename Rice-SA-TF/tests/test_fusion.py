@@ -43,6 +43,20 @@ def test_bcfd_planted_dna_bulge_is_detected():
     assert detail["bcfd_verdict"] in ("pass", "watch", "fail_bulge_gate")
 
 
+def test_bcfd_region_bruteforce_matches_synthetic_hit():
+    guide, genome = _planted_bulge_genome()
+    scanner = fusion_bcfd.BulgeScanner(genome=genome)
+    hits = fusion_bcfd.scan_region_bruteforce(
+        scanner, guide, "Chr1", 1, len(genome["Chr1"]), flank=0, max_mm=4)
+    assert hits, "regional brute-force scan should find the planted bulge"
+    assert any(h["bulge_type"] == "DNA" and int(h["bulge_size"]) == 1
+               and h["bcfd"] > 0.0 for h in hits)
+    # planted DNA 1-bp bulge site is around position 60*4 + 10 (1-based)
+    planted = [h for h in hits
+               if h["site_start"] <= 60 * 4 + 10 <= h["site_end"] + 2]
+    assert planted, "planted site should be reported in the region scan"
+
+
 def test_bcfd_invalid_guide_is_flagged_not_passed():
     scanner = fusion_bcfd.BulgeScanner(genome={"Chr1": "ACGT" * 100})
     row = {

@@ -364,3 +364,76 @@ def audit_guides_bcfd(rows, scanner, fail_threshold=0.6, watch_threshold=0.5):
             base["bcfd_verdict"] = "pass"
         out.append(base)
     return out
+
+
+def scan_region_bruteforce(scanner, guide, chrom, lo, hi, flank=2000,
+                           max_mm=8):
+    """Regional brute-force bulge cross-check (from wujiaqin's bulge_audit.py,
+    author May-597).
+
+    Independently enumerates every canonical NGG PAM in [lo-flank, hi+flank]
+    on both strands for one guide (RNA/DNA bulge 1-2 nt) and keeps the best
+    alignment per bulge class/site.  Useful as a no-index regional control for
+    the whole-genome vectorized bCFD scanner.
+    """
+    g = [_BASE_IDX[c] for c in guide]
+    arr = scanner.coded[chrom]
+    n = len(arr)
+    a = max(0, lo - 1 - flank)          # 0-based inclusive
+    b = min(n, hi + flank)              # 0-based exclusive
+    sub_plus = arr[a:b]
+    sub_minus = scanner.rc_coded[chrom][n - b:n - a]
+    out = []
+    for seq, minus in ((sub_plus, False), (sub_minus, True)):
+        m = len(seq)
+        for btype in ("RNA", "DNA"):
+            for bsz in (1, 2):
+                L = 20 - bsz if btype == "RNA" else 20 + bsz
+                js = range(0, 21 - bsz) if btype == "RNA" else range(1, 21)
+                for p in range(0, m - L - 2):
+                    if seq[p + L + 1] != 2 or seq[p + L + 2] != 2:
+                        continue
+                    site = seq[p:p + L]
+                    best = None
+                    for j in js:
+                        if btype == "RNA":
+                            pairs = [(i, i) for i in range(j)] + \
+                                    [(i, i - bsz) for i in range(j + bsz, 20)]
+                        else:
+                            pairs = [(i, i) for i in range(j)] + \
+                                    [(i, i + bsz) for i in range(j, 20)]
+                        mm = sum(int(site[s]) != g[i] for i, s in pairs)
+                        if mm > max_mm:
+                            continue
+                        scv, mmc, desc = scanner._score_hit(
+                            g, site, btype, bsz, j, (2, 2))
+                        key = (round(scv, 4), -mmc, -j)
+                        if best is None or key > best[0]:
+                            best = (key, j, scv, mmc, desc)
+                    if best is None:
+                        continue
+                    _k, j, scv, mmc, desc = best
+                    if minus:
+                        # rc index p -> plus 1-based site_start
+                        site_start = n - (n - b) - p - L + 1
+                        site_end = n - (n - b) - p
+                        strand = "-"
+                    else:
+                        site_start = a + p + 1
+                        site_end = a + p + L
+                        strand = "+"
+                    out.append({
+                        "bulge_type": btype, "bulge_size": bsz,
+                        "bulge_pos": j + 1,
+                        "bulge_base": decode(
+                            g[j:j + bsz] if btype == "RNA"
+                            else site[j:j + bsz]),
+                        "mismatches": mmc, "mismatch_desc": desc,
+                        "chrom": chrom, "site_start": site_start,
+                        "site_end": site_end, "strand": strand,
+                        "pam": decode(seq[p + L:p + L + 3]),
+                        "off_protospacer": decode(site),
+                        "bcfd": round(float(scv), 4),
+                    })
+    out.sort(key=lambda d: (-d["bcfd"], d["mismatches"]))
+    return out
