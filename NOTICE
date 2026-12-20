@@ -1,0 +1,65 @@
+Rice-SA-TF — NOTICE
+
+Copyright (c) 2026 Rice-SA-TF Team — Yusuke-Ishida1031, Aleph31, May-597,
+why666-big, and liu-112. All rights reserved.
+
+Project: Rice-SA-TF — CRISPR/Cas9 knockout design and vector assembly pipeline
+Source:  https://github.com/Yusuke-Ishida1031/rice-sa-tf
+Version: vfinal4_fusion_20261220
+
+License: Rice-SA-TF Academic Non-Commercial License 1.0 — see LICENSE.
+Commercial use requires prior written permission from the Licensor:
+  GitHub: @Yusuke-Ishida1031 (https://github.com/Yusuke-Ishida1031)
+  Email:  Daijunwi@outlook.com
+
+Required attribution statement for non-commercial use:
+  "This work used the Rice-SA-TF CRISPR/Cas9 design pipeline
+  (https://github.com/Yusuke-Ishida1031/rice-sa-tf, version
+  vfinal4_fusion_20261220), © 2026 Rice-SA-TF Team — Yusuke-Ishida1031,
+  Aleph31, May-597, why666-big, liu-112, licensed under the Rice-SA-TF
+  Academic Non-Commercial License 1.0."
+
+Contributors and module ownership: see docs/contributions.md.
+
+------------------------------------------------------------------------------
+THIRD-PARTY COMPONENTS AND NOTICES
+------------------------------------------------------------------------------
+
+1. CRISPR-Bulge model weights
+   Location: Rice-SA-TF/modules/crispr/data/crispr_bulge/
+   Source:   OrensteinLab/CRISPR-Bulge (https://github.com/OrensteinLab/CRISPR-Bulge)
+   Copyright (c) 2024 Orenstein Lab
+   License:  MIT License — full text in
+             Rice-SA-TF/modules/crispr/data/crispr_bulge/LICENSE.OrensteinLab-CRISPR-Bulge.txt
+   Any redistribution of these weights must retain the MIT copyright and
+   permission notice. Please also cite Sheridan et al., bioRxiv
+   2023.11.01.565099.
+
+2. DeepSpCas9 model weights
+   Location: Rice-SA-TF/modules/crispr/data/deepspcas9.onnx
+   Source:   DeepGE / DeepSpCas9 (Kim HK et al., Sci Adv 5:eaax9249, 2019)
+   Terms:    Academic non-commercial use only; redistribution is prohibited by
+             the upstream license. The converted ONNX file in this repository
+             is provided for academic non-commercial reproducibility only and
+             is NOT licensed under the Rice-SA-TF Academic Non-Commercial
+             License 1.0. Users must not redistribute these weights or use
+             them for any commercial purpose, and must cite DeepGE and
+             Kim et al. 2019.
+
+3. CRISOT (optional, not bundled)
+   Source:   CRISOT suite — Chen Q, Chuai G, et al., Nat Commun 2023;14:7521,
+             doi:10.1038/s41467-023-42695-4 (https://github.com/bm2-lab/CRISOT)
+   Terms:    CC BY-NC 2.0 and PCT patent. Not included in this repository;
+             users must obtain an official copy and comply with its license and
+             patent terms.
+
+4. Published scoring models and methods
+   The CFD and Rule Set 2 (RS2) scoring data in
+   Rice-SA-TF/modules/crispr/data/ derive from Doench JG et al.,
+   Nat Biotechnol 2016 (doi:10.1038/nbt.3437); please cite the original
+   publications.
+
+5. Python dependencies
+   Third-party libraries (e.g., Biopython, NumPy, SciPy, pandas, Snakemake)
+   are distributed under their own licenses and are not covered by this
+   License.

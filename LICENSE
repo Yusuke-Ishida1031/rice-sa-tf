@@ -1,0 +1,165 @@
+Rice-SA-TF Academic Non-Commercial License 1.0
+Version 1.0 — 2026-12-20
+
+Copyright (c) 2026 Rice-SA-TF Team — Yusuke-Ishida1031, Aleph31, May-597,
+why666-big, and liu-112 (collectively, the "Licensor").
+
+Project: Rice-SA-TF — CRISPR/Cas9 knockout design and vector assembly pipeline
+Source:  https://github.com/Yusuke-Ishida1031/rice-sa-tf
+
+This License consists of the terms below. They are both strict obligations and
+conditions to every license granted to you. By using, copying, modifying, or
+distributing the Software, you accept and agree to be bound by this License.
+If you do not agree, you may not use the Software.
+
+
+1. DEFINITIONS
+
+"Software" means the source code, algorithms, model weights, documentation,
+configuration files, and other materials in this repository, excluding
+Third-Party Components.
+
+"Third-Party Components" means components identified in the NOTICE file or in
+the repository as being subject to their own license terms, including the
+CRISPR-Bulge model weights, the DeepSpCas9 model weights, and CRISOT.
+
+"Derivative Work" means any modification, adaptation, translation, assembly,
+or other work based on or incorporating the Software.
+
+"Non-Commercial Purposes" means academic research, teaching, personal study,
+and research conducted by non-profit research institutions, universities, or
+government/public research bodies, in each case not directed toward commercial
+advantage or monetary compensation.
+
+"Commercial Use" means any use that is not a Non-Commercial Purpose. This
+includes, without limitation:
+(a) any use by or on behalf of a for-profit entity, including internal
+    research and development;
+(b) incorporation into, or use as part of, a product, service, or paid
+    offering;
+(c) use in commercial crop breeding, seed production, agricultural
+    biotechnology product development, or any other commercialization;
+(d) research funded, directed, or exploited by a for-profit entity where the
+    entity receives or controls the results; and
+(e) any use intended for commercial advantage or monetary compensation.
+
+"You" means any individual or legal entity exercising rights under this
+License.
+
+
+2. LICENSE GRANT
+
+Subject to your compliance with this License, the Licensor grants you a
+non-exclusive, royalty-free, worldwide, non-transferable copyright license to
+use, copy, modify, merge, create Derivative Works of, and (as permitted by
+Section 5) distribute the Software, solely for Non-Commercial Purposes. All
+rights not expressly granted are reserved, including all patent rights,
+trademark rights, and rights to grant commercial licenses.
+
+
+3. NON-COMMERCIAL USE ONLY; COMMERCIAL LICENSE
+
+You may use the Software only for Non-Commercial Purposes. Any Commercial Use
+requires the prior written permission of the Licensor and a separate
+commercial license. Requests for commercial licensing should be addressed to
+the Licensor via GitHub @Yusuke-Ishida1031
+(https://github.com/Yusuke-Ishida1031) or email Daijunwi@outlook.com. Any
+Commercial Use without such prior written permission is outside the scope of
+this License and is prohibited.
+
+
+4. MANDATORY ATTRIBUTION AND CONTRIBUTION NOTICE
+
+The license granted in Section 2 is conditional on your compliance with this
+Section 4. In any publication, preprint, thesis or dissertation, conference
+presentation, project report, or any publicly distributed Derivative Work,
+tool, pipeline, or documentation that uses or is based on the Software, you
+must:
+(a) keep and reproduce the copyright notice, this License, and the NOTICE
+    file in all copies and Derivative Works; in publications, this may be
+    done by reference or in the Methods or Acknowledgements section;
+(b) clearly acknowledge the contribution of the Licensor by including the
+    following attribution statement in a prominent location:
+    "This work used the Rice-SA-TF CRISPR/Cas9 design pipeline
+    (https://github.com/Yusuke-Ishida1031/rice-sa-tf, version
+    vfinal4_fusion_20261220), © 2026 Rice-SA-TF Team — Yusuke-Ishida1031,
+    Aleph31, May-597, why666-big, liu-112, licensed under the Rice-SA-TF
+    Academic Non-Commercial License 1.0."
+(c) cite the Software and the relevant methods publications listed in the
+    repository's README or CITATION file;
+(d) if you modified the Software, clearly state that the Software was modified
+    and describe the nature of the changes; and
+(e) not remove, obscure, or falsify any copyright, attribution, or license
+    notice contained in the Software or its Derivative Works.
+
+
+5. DISTRIBUTION AND SHARE-ALIKE
+
+You may distribute copies of the Software and Derivative Works only if:
+(a) the distribution is solely for Non-Commercial Purposes;
+(b) you give every recipient a copy of this License and the NOTICE file,
+    together with the attribution statement required by Section 4;
+(c) any Derivative Work you distribute is licensed under this same License and
+    receives no additional or different terms; and
+(d) you preserve all third-party notices for Third-Party Components included
+    in or distributed with the Software.
+
+
+6. CHANGES AND NEW WORKS
+
+You may modify the Software for Non-Commercial Purposes and distribute
+modified versions in accordance with Section 5, provided that any modified
+version remains subject to this License and is clearly marked as modified
+from the original Software.
+
+
+7. NAME AND NO ENDORSEMENT
+
+This License grants no rights to use the names "Rice-SA-TF", "Rice SA-TF", or
+any associated team name, logo, or contributor's name to promote products,
+services, publications, or Derivative Works, or to suggest endorsement, without
+the prior written consent of the Licensor. You may not rename a Derivative Work
+to conceal its origin, misrepresent the origin of the Software, or imply that
+the Licensor endorses you or your use of the Software.
+
+
+8. TERMINATION
+
+This License and all licenses granted under it terminate automatically if you
+breach any of its terms. Upon termination you must stop all use and
+distribution of the Software and Derivative Works, and destroy or delete all
+copies in your possession or control. Sections 3, 4, 7, 9, 10, and 11 survive
+termination.
+
+
+9. THIRD-PARTY COMPONENTS
+
+Third-Party Components are governed by their own licenses and notices as set
+out in the NOTICE file or in the repository, and are not licensed to you under
+this License beyond what those terms permit. Where this License conflicts with
+the terms of a Third-Party Component, those third-party terms control for that
+component. If you use a Third-Party Component, you are responsible for
+complying with its license, including any non-commercial limitation,
+non-redistribution obligation, citation requirement, or patent right.
+
+
+10. DISCLAIMER OF WARRANTY AND EXPERIMENTAL LIMITATIONS
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, AND NON-INFRINGEMENT. THE SOFTWARE
+PROVIDES COMPUTATIONAL DESIGN AND ASSEMBLY SIMULATION ONLY. IT DOES NOT
+REPLACE WET-LAB VERIFICATION AND DOES NOT GUARANTEE EXPERIMENTAL OUTCOMES,
+ON-TARGET ACTIVITY, OFF-TARGET SAFETY, OR BIOSAFETY. USERS ARE SOLELY
+RESPONSIBLE FOR RECIPIENT MATERIAL VALIDATION, EXPERIMENTAL COMPLIANCE,
+BIOSAFETY REVIEW, AND ANY REGULATORY REQUIREMENTS.
+
+
+11. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+LICENSOR OR THE CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, WITHOUT LIMITATION,
+LOSS OF DATA, PROFITS, OR EXPERIMENTAL MATERIALS) ARISING OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE, EVEN
+IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

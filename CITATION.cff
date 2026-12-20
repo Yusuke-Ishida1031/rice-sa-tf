@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use Rice-SA-TF in academic work, please cite this repository and include the attribution statement required by LICENSE."
+title: "Rice-SA-TF: an auditable CRISPR/Cas9 knockout design and vector assembly pipeline for rice salicylic acid pathway transcription factors"
+type: software
+version: "vfinal4_fusion_20261220"
+date-released: "2026-12-20"
+license: other
+license-url: "https://github.com/Yusuke-Ishida1031/rice-sa-tf/blob/main/LICENSE"
+repository-code: "https://github.com/Yusuke-Ishida1031/rice-sa-tf"
+url: "https://github.com/Yusuke-Ishida1031/rice-sa-tf"
+keywords:
+  - CRISPR/Cas9
+  - rice
+  - Oryza sativa
+  - salicylic acid
+  - guide RNA design
+  - Golden Gate assembly
+  - off-target prediction
+authors:
+  - alias: Yusuke-Ishida1031
+    website: "https://github.com/Yusuke-Ishida1031"
+  - alias: Aleph31
+    website: "https://github.com/Aleph31"
+  - alias: May-597
+    website: "https://github.com/May-597"
+  - alias: why666-big
+    website: "https://github.com/why666-big"
+  - alias: liu-112
+    website: "https://github.com/liu-112"

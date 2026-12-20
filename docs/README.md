@@ -23,4 +23,5 @@
 
 - [GitHub 仓库](https://github.com/Yusuke-Ishida1031/rice-sa-tf)
 - [最新 Release](https://github.com/Yusuke-Ishida1031/rice-sa-tf/releases/tag/vfinal4_fusion_20261220)
+- [许可与使用声明](../LICENSE) · [版权与第三方声明](../NOTICE) · [引用元数据](../CITATION.cff)
 - [返回主 README](../README.md)

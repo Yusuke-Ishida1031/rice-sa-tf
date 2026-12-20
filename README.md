@@ -2,6 +2,7 @@
 
 ![version](https://img.shields.io/badge/version-vfinal4__fusion__20261220-1e6b52)
 ![python](https://img.shields.io/badge/python-3.11%2B-2f6f8f)
+![license](https://img.shields.io/badge/license-Academic%20Non--Commercial%201.0-a8432f)
 
 > 一个面向水稻转录因子的 CRISPR/Cas9 敲除设计与载体组装工具：从候选基因列表出发，完成 guide 设计与硬约束准入、引物与表达盒方案、骨架核对与环状质粒组装，以及只读交叉审计。
 
@@ -103,6 +104,9 @@ results/
 ```text
 Rice-SA-TF/
 ├── README.md
+├── LICENSE                  # Rice-SA-TF 学术非商用许可 1.0（英文正文）
+├── NOTICE                   # 版权、强制署名与第三方组件声明
+├── CITATION.cff             # 引用元数据（GitHub "Cite this repository"）
 ├── docs/
 │   ├── README.md            # 文档中心
 │   ├── design.md            # 设计方法、硬约束与状态机
@@ -235,6 +239,22 @@ python Rice-SA-TF/modules/crispr/fusion/vector_assembler.py \
 - 本仓库**不包含任何数据文件**：参考基因组、基因注释、表达矩阵、蛋白结构域注释、质粒模板、骨架图谱、运行结果与实验数据均需在本地提供或生成。
 - 输入数据通过命令行参数或 `config/config.yaml` 指定；输出默认写入 `results/`（已 gitignore）。
 - 计算设计、脱靶/bulge 预测与载体组装结果需经湿实验验证；所有 guide 的受体材料验证状态由运行结果中的状态字段记录。
+
+---
+
+## 许可与使用声明
+
+本仓库采用自定义的 [Rice-SA-TF Academic Non-Commercial License 1.0](LICENSE)（英文正文为权威版本，内容要点见下）。
+
+- **禁止商用；商业使用需另行书面授权**：许可仅限学术研究、教学、个人学习与非营利科研机构的非商业研究。任何商业用途（包括营利机构内部研发、企业资助或控制的商业项目、纳入付费产品或服务、商业育种 / 种子生产 / 农业生物技术产品开发等）须事先取得团队书面授权：GitHub [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) 或邮箱 Daijunwi@outlook.com。
+- **非商业使用必须注明贡献**：在论文、预印本、学位论文、会议报告、项目报告，以及对外分发的衍生代码 / 工具 / 流程文档中，必须在显著位置保留版权与许可声明，并写出下方固定署名句、引用本仓库；修改版须说明修改内容；对外分发的衍生版本必须继续采用同一许可（相同方式共享），不得删改原署名、改名冒充原创或暗示团队背书。
+- **引用**：引用元数据见 [CITATION.cff](CITATION.cff)，GitHub 仓库侧栏会显示 "Cite this repository"。
+- **第三方组件**：CRISPR-Bulge 权重（MIT，须保留其版权与许可声明）、DeepSpCas9 权重（学术非商用、禁止再分发）、可选 CRISOT（CC BY-NC 2.0 + PCT 专利）各自受其原许可约束，不因本仓库许可而放宽；完整清单见 [NOTICE](NOTICE)。
+- **免责**：本仓库为计算设计与组装模拟结果，按现状提供、不作任何担保；不替代湿实验验证、受体材料核对与生物安全审查。
+
+必须写入的署名句：
+
+> This work used the Rice-SA-TF CRISPR/Cas9 design pipeline (https://github.com/Yusuke-Ishida1031/rice-sa-tf, version vfinal4_fusion_20261220), © 2026 Rice-SA-TF Team — Yusuke-Ishida1031, Aleph31, May-597, why666-big, liu-112, licensed under the Rice-SA-TF Academic Non-Commercial License 1.0.
 
 ---
 
