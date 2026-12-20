@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 from pathlib import Path
 
@@ -193,9 +194,15 @@ def main() -> None:
 
     project = Path(__file__).resolve().parents[2]
     rap_msu = project / "database/annotation/rapdb/RAP-MSU_2026-02-05.txt.gz"
-    xoo_source = Path(r"<local-files>\ <redacted>\temp\RWTemp\2026-11"
-                      r"\1fcfd227bd581910d89d262bb565b75e\PRJDB13649_transcript_count_matrix.csv")
-    blast_de = Path(r"<data-dir>/PRJNA523846_DE")
+    xoo_env = os.environ.get("RICE_SA_PRJDB13649_COUNTS", "")
+    blast_env = os.environ.get("RICE_SA_PRJNA523846_DE_DIR", "")
+    if not xoo_env or not blast_env:
+        raise SystemExit(
+            "Set RICE_SA_PRJDB13649_COUNTS (count matrix CSV) and "
+            "RICE_SA_PRJNA523846_DE_DIR (DESeq2 comparison directory) first."
+        )
+    xoo_source = Path(xoo_env)
+    blast_de = Path(blast_env)
 
     info1 = ingest_prjdb13649(xoo_source, rap_msu, project / "database/expression/PRJDB13649")
     info2 = ingest_prjna523846(blast_de, project / "database/expression/PRJNA523846")
