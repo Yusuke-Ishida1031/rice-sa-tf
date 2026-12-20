@@ -89,15 +89,15 @@ flowchart LR
 
 | 模块 | 贡献来源 | 功能 |
 |---|---|---|
-| `fusion/bcfd.py` | @May-597 | 全基因组 bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 评分；区域 brute-force 交叉核查 |
-| `fusion/thermo_bulge.py` | @Aleph31 | CRISPRoff/uCRISPR R-loop 热力学 bulge 第二模型（NGG+NAG+NGA；只读会签） |
-| `fusion/isoform.py` | @Aleph31 | RAP-DB 2026 / Ensembl Plants 57 / PRJDB13649 剪接体一致性与表达加权覆盖审计 |
-| `fusion/genotyping_qc.py` | @Aleph31 | SantaLucia NN Tm、全长反平行发夹、3′-锚定自/异二聚体 QC |
-| `fusion/protocol_compat.py` | @May-597 + @why666-big | 2014 说明书 `U3–U6a` vs 现行 `OsU6a–OsU6c` 启动子布局兼容性对比（信息性） |
-| `fusion/backbone_verify.py` | @Yusuke-Ishida1031 | SnapGene `.dna`/FASTA 解析、与 KR029109 精确差异、Golden Gate 接口与 Phase B 兼容性核对 |
-| `fusion/vector_assembler.py` | @Aleph31 | Zeng 2018 Method-2 + BsaI Golden Gate 完整环状质粒组装；支持自定义骨架图谱；Biopython 独立复核 |
-| `fusion/spanning_pcr.py` | @Yusuke-Ishida1031 | 基于既有 Phase B `amplicon_primers.tsv` 的 T0 跨切口缺失 PCR 方案（不新设计引物） |
-| `fusion/run_fusion_audit.py` | @Yusuke-Ishida1031 | 统一 CLI：`--steps bcfd,thermo_bulge,isoform,genotyping,protocol,spanning_pcr,consensus` |
+| `fusion/bcfd.py` | [@May-597](https://github.com/May-597) | 全基因组 bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 评分；区域 brute-force 交叉核查 |
+| `fusion/thermo_bulge.py` | [@Aleph31](https://github.com/Aleph31) | CRISPRoff/uCRISPR R-loop 热力学 bulge 第二模型（NGG+NAG+NGA；只读会签） |
+| `fusion/isoform.py` | [@Aleph31](https://github.com/Aleph31) | RAP-DB 2026 / Ensembl Plants 57 / PRJDB13649 剪接体一致性与表达加权覆盖审计 |
+| `fusion/genotyping_qc.py` | [@Aleph31](https://github.com/Aleph31) | SantaLucia NN Tm、全长反平行发夹、3′-锚定自/异二聚体 QC |
+| `fusion/protocol_compat.py` | [@May-597](https://github.com/May-597) + [@why666-big](https://github.com/why666-big) | 2014 说明书 `U3–U6a` vs 现行 `OsU6a–OsU6c` 启动子布局兼容性对比（信息性） |
+| `fusion/backbone_verify.py` | [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) | SnapGene `.dna`/FASTA 解析、与 KR029109 精确差异、Golden Gate 接口与 Phase B 兼容性核对 |
+| `fusion/vector_assembler.py` | [@Aleph31](https://github.com/Aleph31) | Zeng 2018 Method-2 + BsaI Golden Gate 完整环状质粒组装；支持自定义骨架图谱；Biopython 独立复核 |
+| `fusion/spanning_pcr.py` | [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) | 基于既有 Phase B `amplicon_primers.tsv` 的 T0 跨切口缺失 PCR 方案（不新设计引物） |
+| `fusion/run_fusion_audit.py` | [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) | 统一 CLI：`--steps bcfd,thermo_bulge,isoform,genotyping,protocol,spanning_pcr,consensus` |
 
 **最新审计结果（88 条正式 guide / 524 行引物）**：
 
@@ -121,7 +121,7 @@ flowchart LR
 - **条件批准（3 个）**：`LOC_Os02g03960`、`LOC_Os11g02520`、`LOC_Os12g02440` 保留为已纳入 Phase B 的辅助设计，`conditional` 标注与 caveat 不变。
 - 最终账本：94 槽位 = `approved 85 / conditional 3 / no_valid_design 6`；47 基因 = `approved 41 / conditional 3 / no_valid_design 3`；正式 Phase B 为 44 基因 / 88 条 guide。
 
-> **与 @Aleph31 的 Pro V2 47 基因候选池的关系**：该扩展版本覆盖更广、工程交付完整，但重新纳入了本次排除的 3 个基因，并存在 17/45 框内删除（含超大片段或结构域损失）、部分基因域外切点、独立 bCFD 仍有非共敲 >0.6 信号等问题。因此它保留为**候选升级池**，不并入本次正式集合；未来若做 v5 扩展，需要逐项人工审批。
+> **与 [@Aleph31](https://github.com/Aleph31) 的 Pro V2 47 基因候选池的关系**：该扩展版本覆盖更广、工程交付完整，但重新纳入了本次排除的 3 个基因，并存在 17/45 框内删除（含超大片段或结构域损失）、部分基因域外切点、独立 bCFD 仍有非共敲 >0.6 信号等问题。因此它保留为**候选升级池**，不并入本次正式集合；未来若做 v5 扩展，需要逐项人工审批。
 
 ---
 
@@ -271,15 +271,15 @@ python Rice-SA-TF/modules/crispr/fusion/vector_assembler.py \
 
 ## 团队贡献
 
-本项目由团队 5 位成员在各自分支上独立提交 MVP，再按“安全硬约束优先、可审计、可复现”的标准评审并融合。正式版本以 @Yusuke-Ishida1031 的 `vfinal3_revision1` / `vfinal4_final` 为主干，吸收其他成员经过独立验证的组件。
+本项目由团队 5 位成员在各自分支上独立提交 MVP，再按“安全硬约束优先、可审计、可复现”的标准评审并融合。正式版本以 [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) 的 `vfinal3_revision1` / `vfinal4_final` 为主干，吸收其他成员经过独立验证的组件。
 
 | 成员 | 核心贡献 | 已并入正式发布的组件 |
 |---|---|---|
-| **@Yusuke-Ishida1031**（正式主干） | 47 基因 Phase A 全量设计；硬约束准入（DeepSpCas9、CFD≤0.6、CRISPR-Bulge、结构域/剪接体、切距≥50 bp、内部 BsaI 硬过滤）；状态机与 D01–D17 决策账本；Phase B 引物/表达盒/组装方案；最终发布整合 | 主干算法 `modules/crispr/`；`fusion/backbone_verify.py`；`fusion/spanning_pcr.py` 整合；`fusion/run_fusion_audit.py` 扩展 |
-| **@Aleph31** | 全基因组 bulge 索引、CRISPRoff R-loop 热力学、RAP-DB/Ensembl/PRJDB13649 剪接体一致性、Zeng 2018 完整质粒组装、NN 热力学引物 QC；Pro V2 47 基因/45 载体扩展池 | `fusion/isoform.py`；`fusion/genotyping_qc.py`；`fusion/vector_assembler.py`；`fusion/thermo_bulge.py` |
-| **@May-597** | 透明 bulge-extended CFD（bCFD）全基因组扫描、区域 brute-force 交叉核查、2014 说明书启动子布局规则；无缓存端到端重跑规范 | `fusion/bcfd.py`；`fusion/protocol_compat.py` 的 2014 布局规则来源 |
-| **@why666-big** | 共敲 guide 联合优化、24 种盒序穷举、说明书兼容启动子布局与分步构建手册 | `fusion/protocol_compat.py` 的说明书兼容布局口径；盒序优化列入后续路线图 |
-| **@liu-112** | 跨 guide 共同脱靶硬规则：不同 guide 对同一非预期切点均有 CFD≥0.2 命中即淘汰组合 | 列入后续共敲/多靶点 Phase B 复核路线图（尚未并入正式代码） |
+| **[@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031)**（正式主干） | 47 基因 Phase A 全量设计；硬约束准入（DeepSpCas9、CFD≤0.6、CRISPR-Bulge、结构域/剪接体、切距≥50 bp、内部 BsaI 硬过滤）；状态机与 D01–D17 决策账本；Phase B 引物/表达盒/组装方案；最终发布整合 | 主干算法 `modules/crispr/`；`fusion/backbone_verify.py`；`fusion/spanning_pcr.py` 整合；`fusion/run_fusion_audit.py` 扩展 |
+| **[@Aleph31](https://github.com/Aleph31)** | 全基因组 bulge 索引、CRISPRoff R-loop 热力学、RAP-DB/Ensembl/PRJDB13649 剪接体一致性、Zeng 2018 完整质粒组装、NN 热力学引物 QC；Pro V2 47 基因/45 载体扩展池 | `fusion/isoform.py`；`fusion/genotyping_qc.py`；`fusion/vector_assembler.py`；`fusion/thermo_bulge.py` |
+| **[@May-597](https://github.com/May-597)** | 透明 bulge-extended CFD（bCFD）全基因组扫描、区域 brute-force 交叉核查、2014 说明书启动子布局规则；无缓存端到端重跑规范 | `fusion/bcfd.py`；`fusion/protocol_compat.py` 的 2014 布局规则来源 |
+| **[@why666-big](https://github.com/why666-big)** | 共敲 guide 联合优化、24 种盒序穷举、说明书兼容启动子布局与分步构建手册 | `fusion/protocol_compat.py` 的说明书兼容布局口径；盒序优化列入后续路线图 |
+| **[@liu-112](https://github.com/liu-112)** | 跨 guide 共同脱靶硬规则：不同 guide 对同一非预期切点均有 CFD≥0.2 命中即淘汰组合 | 列入后续共敲/多靶点 Phase B 复核路线图（尚未并入正式代码） |
 
 详见 [团队贡献](docs/contributions.md)。
 

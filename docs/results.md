@@ -103,13 +103,13 @@
 
 ## 4. 只读审计结果
 
-### 4.1 bCFD（@May-597）
+### 4.1 bCFD（[@May-597](https://github.com/May-597)）
 
 - 88 条正式 guide 全基因组 bulge 扫描：**46 pass / 30 watch / 12 fail（>0.6）**；
 - 最高 bCFD：**0.7828**（`LOC_Os06g39906 g1`，DNA 1-nt bulge + 4 mm）；
 - 阈值：fail >0.6；watch 0.5–0.6；bCFD 是透明扩展评分，未经过实验校准，只读作为独立复核信号。
 
-### 4.2 热力学 bulge（@Aleph31）
+### 4.2 热力学 bulge（[@Aleph31](https://github.com/Aleph31)）
 
 - 88 条正式 guide 全基因组 NGG+NAG+NGA bulge 扫描：**45 pass / 32 watch（0.25–0.60）/ 11 high（≥0.60）**；
 - 最高热力学 bulge 分数：**0.9933**（`LOC_Os03g08470 g1`）；
