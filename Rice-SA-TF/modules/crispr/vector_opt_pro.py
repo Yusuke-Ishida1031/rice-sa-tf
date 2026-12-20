@@ -71,7 +71,7 @@ from reference import (  # noqa: E402
 PRO_EXACT_CACHE = ROOT / "work" / "pro_exact_cache.json.gz"
 PRO_BULGE_CACHE = ROOT / "work" / "pro_bulge_cache.json.gz"
 PRO_FOLD_CACHE = ROOT / "work" / "pro_fold_cache.json.gz"
-LEGACY_COK_CACHE = Path(r"<repo-root>/Rice-SA-TF\work\coknock_exact_cache.json.gz")
+LEGACY_COK_CACHE = ROOT / "work" / "coknock_exact_cache.json.gz"
 
 FOLD_CACHE_SCHEMA = "v2_turner2004_uuuu"
 BULGE_CACHE_SCHEMA = "v2_csr_1bp2mm_2bp1mm_nga_rloop"
@@ -518,7 +518,7 @@ def prepare_enriched_candidates(
     forced_ps: Dict[str, Set[str]] = {
         g: {r["protospacer"] for r in baseline_by_gene.get(g, [])} for g in raw_by_gene
     }
-    legacy_cok_sel = Path(r"<repo-root>/Rice-SA-TF\results\09_crispr\coknock_4cassette\guides_selected.tsv")
+    legacy_cok_sel = ROOT / "results" / "09_crispr" / "coknock_4cassette" / "guides_selected.tsv"
     if legacy_cok_sel.exists():
         for r in csv.DictReader(open(legacy_cok_sel, encoding="utf-8"), delimiter="\t"):
             forced_ps.setdefault(r["candidate"], set()).add(r["protospacer"])
