@@ -338,11 +338,11 @@ def main() -> None:
         "## 2. Assembled Vectors & Verification (45 Vectors / 47 Genes / 94 sgRNAs)",
         "",
         f"- **Compatibility**: **45/45 vectors (94/94 sgRNA cassettes) PASS** Zeng et al. (2018) Method-2 Overlapping PCR + one-pot `BsaI` Golden Gate assembly into `pYLCRISPR_Cas9Pubi-H_snapgene.dna`.",
-        f"- **Exported plasmids**: `vectors/` contains **45 circular `.gb` + 45 `.fasta` = 90 files** (exact `17,619 bp` backbone with `N` preserved verbatim, plus all 31 backbone features transferred, including both wrapped segments of `ubi promoter`, and all cassette/protospacer/scaffold annotations).",
+        f"- **Exported plasmids**: `vectors/` contains **45 circular `.gb` + 45 `.fasta` = 90 files** (exact `17,619 bp` backbone with `N` preserved verbatim; retains all **26 backbone features outside the excised BsaI cloning cassette** [including both wrapped segments of `ubi promoter`], properly drops the **5 excised cassette features** [`CAP binding site`, `lac promoter`, `lac operator`, `SP6 promoter`, `ccdB`], and adds cassette/protospacer/scaffold annotations → **33 features** [2-cassette] / **39 features** [4-cassette]).",
         f"- **Independent Biopython verification (`vector_assembly_verification_sg_pubih.tsv`)**: **{len(ver_rows)}/{len(ver_rows)} checks PASS (0 FAIL)** — `0` remaining `BsaI`, `2` `AscI`, exact `MluI`/`SpeI` digest bands, `1` `SP-L1` / `1` `SP-R`, every cassette intact & unique, and all backbone CDSs (`Cas9`, `HygR`, `KanR`, `pVS1 RepA`, `pVS1 StaA`, `SV40 NLS`, `nucleoplasmin NLS`) 100% DNA+AA identical to the input `.dna` file.",
         f"- **Potapov 2018 4-nt overhang orthogonality (`overhang_audit_sg_pubih.tsv`)**: **{sum(1 for r in ov_rows if r['potapov_audit']=='PASS')}/{len(ov_rows)} PASS**.",
         f"- **Sanger sequencing plan (`sequencing_plan_sg_pubih.tsv`)**: **{sum(1 for r in seq_rows if r['readable_le800bp']=='PASS')}/{len(seq_rows)} cassettes <= 800 bp**.",
-        f"- **Diagnostic digest note**: Use **`SpeI`** for `{', '.join(spei_vecs)}` (internal `MluI` in one cassette); use **`MluI` or `AscI`** for `{', '.join(cok1_spei)}` (internal `SpeI` in cassette 4); all remaining vectors support standard **`MluI`** or **`AscI`**.",
+        f"- **Diagnostic digest note**: Use **`SpeI`** for `{', '.join(spei_vecs)}` (internal `MluI` in one cassette); use **`MluI` or `AscI`** for `{', '.join(cok1_spei)}` (`COK01` has 3 `SpeI` sites including 1 internal in cassette 4; `COK02` has 2 `SpeI` sites); all remaining 39 vectors support standard **`MluI`** or **`AscI`**.",
         "",
         "Note: Original NCBI `KR029109` / `KR029110` plasmids under `results/09_crispr/pro_design/vectors/` remain completely untouched.",
     ]
