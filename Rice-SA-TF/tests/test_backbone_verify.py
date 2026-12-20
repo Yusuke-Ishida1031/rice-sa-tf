@@ -213,15 +213,12 @@ def test_audit_backbone_identical_and_discrepancy(tmp_path):
 
 
 def test_actual_backbone_integration_if_available():
-    """Optional local integration test against the lab-provided .dna map."""
+    """Optional integration test when backbone .dna and reference FASTA are available."""
     dna_path = os.environ.get("RICE_SA_BACKBONE_DNA", "")
-    archive = Path(os.environ.get(
-        "RICE_SA_ARCHIVE",
-        r"<archive>/Rice-SA-TF"))
-    ref = (archive / "results" / "sensitivity_v1.1"
-           / "wp3_backbone_provenance" / "reference_backbone.fasta")
-    if not dna_path or not Path(dna_path).is_file() or not ref.is_file():
-        pytest.skip("lab-provided backbone .dna / reference archive not available")
+    ref_env = os.environ.get("RICE_SA_REFERENCE_FASTA", "")
+    if not dna_path or not Path(dna_path).is_file() or not ref_env or not Path(ref_env).is_file():
+        pytest.skip("backbone .dna or reference FASTA not available")
+    ref = Path(ref_env)
     observed = bv.load_sequence_file(dna_path)
     result = bv.audit_backbone(
         observed, reference_seq=bv.parse_fasta_file(ref)["sequence"])

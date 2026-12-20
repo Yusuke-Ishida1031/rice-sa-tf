@@ -11,7 +11,7 @@ __pycache__/
 Thumbs.db
 
 # ===== 仅本地保存：数据库、实验数据、结果与文档（main 只保留方法/算法文件） =====
-# 数据统一保存在本机目录：<archive>\ 
+# 数据统一保存在仓库外的本地目录
 Rice-SA-TF/database/
 Rice-SA-TF/results/
 Rice-SA-TF/logs/

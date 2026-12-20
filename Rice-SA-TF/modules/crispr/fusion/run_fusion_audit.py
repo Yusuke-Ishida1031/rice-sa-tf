@@ -10,12 +10,12 @@ Steps (all optional, never modify canonical gates or formal guide set):
   spanning_pcr read-only T0 spanning-deletion PCR plan from existing primers
   consensus    merge bcfd + thermo_bulge + isoform into final_guide_audit.tsv
 
-Example (data stays in the local archive / results directory):
+Example (outputs are written to --out-dir; input files are not modified):
   python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
-      --rice-root "<archive>/Rice-SA-TF" \
-      --guides-tsv "<archive>/results/09_crispr/daijunwei/phaseA_vfinal3_revision1/vfinal3_revision1_guides_formal.tsv" \
-      --amplicon-tsv "<archive>/results/09_crispr/daijunwei/phaseB_vfinal3_revision1/amplicon_primers.tsv" \
-      --out-dir "<archive>/results/09_crispr/daijunwei/final_release_vfinal4_fusion_20261220" \
+      --rice-root <data-root> \
+      --guides-tsv <formal-guides.tsv> \
+      --amplicon-tsv <amplicon-primers.tsv> \
+      --out-dir <out-dir> \
       --steps bcfd,thermo_bulge,isoform,genotyping,protocol,spanning_pcr,consensus --workers 8
 """
 from __future__ import annotations

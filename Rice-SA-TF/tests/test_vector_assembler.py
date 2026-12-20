@@ -155,14 +155,12 @@ def test_build_genbank_record_and_specs():
 
 
 def test_actual_backbone_assembly_integration_if_available(tmp_path):
-    """Optional local integration run on the lab-provided .dna map."""
+    """Optional integration run when backbone .dna and promoter templates are available."""
     dna_path = os.environ.get("RICE_SA_BACKBONE_DNA", "")
-    archive = Path(os.environ.get(
-        "RICE_SA_ARCHIVE",
-        r"<archive>"))
-    plasmid_dir = archive / "MVP代码归档" / "crispr_aleph31" / "data" / "plasmids"
-    if not dna_path or not Path(dna_path).is_file() or not plasmid_dir.is_dir():
-        pytest.skip("lab backbone .dna or promoter template archive not available")
+    plasmid_env = os.environ.get("RICE_SA_PLASMID_DIR", "")
+    if not dna_path or not Path(dna_path).is_file() or not plasmid_env or not Path(plasmid_env).is_dir():
+        pytest.skip("backbone .dna or promoter template directory not available")
+    plasmid_dir = Path(plasmid_env)
     assembler = va.Zeng2018Assembler(
         plasmid_dir=plasmid_dir, custom_backbone_dna=Path(dna_path),
         custom_backbone_key="Pubi-H")
