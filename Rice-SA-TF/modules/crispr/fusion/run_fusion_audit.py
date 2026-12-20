@@ -9,7 +9,7 @@ Steps (all optional, never modify canonical gates or formal guide set):
 
 Example (data stays in the local archive / results directory):
   python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
-      --rice-root "<archive>/Rice-SA-TF" \
+      --rice-root <archive>/Rice-SA-TF \
       --guides-tsv "<archive>/results/09_crispr/daijunwei/phaseA_vfinal3_revision1/vfinal3_revision1_guides_formal.tsv" \
       --amplicon-tsv "<archive>/results/09_crispr/daijunwei/phaseB_vfinal3_revision1/amplicon_primers.tsv" \
       --out-dir "<archive>/results/09_crispr/daijunwei/fusion_audit_vfinal3_revision1" \

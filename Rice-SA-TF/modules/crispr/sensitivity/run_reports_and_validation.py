@@ -699,7 +699,7 @@ def main():
 
 ## 三、交付位置
 
-- 结果根目录：`<archive>/Rice-SA-TF\\results\\sensitivity_v1\\`
+- 结果根目录：`<archive>/results/sensitivity_v1/`
 - 完整报告：`reports/FULL_SCIENTIFIC_REPORT.md`；生物决策：`reports/BIOLOGICAL_DECISION_REPORT.md`；算法建议：`reports/ALGORITHM_RECOMMENDATIONS.md`；局限：`reports/LIMITATIONS_AND_UNRESOLVED.md`；复现：`reports/REPRODUCTION_GUIDE.md`
 - 图表：`figures/` 6 张 PNG；验证：`08_validation/`；manifest：`MANIFEST.sha256`
 - Git branch：`sensitivity/v1-bcfd-isoform-pareto`；代码：`Rice-SA-TF/modules/crispr/sensitivity/`

@@ -10,20 +10,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# ===== 仅本地保存：数据库、实验数据、结果与文档（main 只保留方法/算法文件） =====
-# 数据统一保存在本机目录：<archive>\ 
+# ===== 仅本地保存：数据库、运行结果与实验数据（不随仓库分发） =====
+# 数据统一保存在仓库外的本地目录
 Rice-SA-TF/database/
 Rice-SA-TF/results/
 Rice-SA-TF/logs/
 Rice-SA-TF/work/
 /work/
-/grant_docs/
-/bg/
-/crispr-vector-web/
-/external_input_20261203/
-/stage1_notes/
-/stage2_notes/
-/manual_cloning_notes/
-/crispr_ge_input_pkg_*.md
-/paralog_ko_plan_*.docx
-/NOTICE_main.txt

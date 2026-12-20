@@ -9,6 +9,7 @@ formal guides. Results go to the local sensitivity_v1 output tree.
 from __future__ import annotations
 
 import csv
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ for p in (str(CRISPR / "fusion"), str(CRISPR)):
 
 from bcfd import BulgeScanner, audit_guides_bcfd, load_genome_fasta  # noqa: E402
 
-ARCH = Path(r"<archive>/Rice-SA-TF")
+ARCH = Path(os.environ.get("SENS_ARCHIVE", str(REPO.parent / "local_archive" / "Rice-SA-TF")))
 OUT = ARCH / "results" / "sensitivity_v1" / "experiment_A_bcfd"
 OUT.mkdir(parents=True, exist_ok=True)
 

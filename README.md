@@ -7,9 +7,9 @@
 > **main 分支定位（2026-12-19 起）**
 >
 > - main **只保留方法与算法文件**（`modules/`、`tests/`、`workflow/`、`config/`、`environment/`、`run_pipeline.py`、本 README）。
-> - **不再提交任何实验数据、数据库、结果表、grant_docs、bg、执行说明、载体网页与手稿**；这些内容全部只保存在本机。
-> - 本地存档目录：`<archive>\ `（含 `database/`、`results/`、`logs/`、`work/`、`grant_docs/`、`bg/`、`stage1_notes/`、`stage2_notes/`、`manual_cloning_notes/`、`crispr-vector-web/`、`external_input_20261203/`、历史文档以及 5 位成员 MVP 代码/结果的完整归档）。
-> - `.gitignore` 已屏蔽上述数据与文档路径；以后请勿把这些内容再提交进 main。历史数据仍保留在 Git 历史与各人工作分支中用于溯源。
+> - 数据库、运行结果、实验文档等数据不随仓库分发，请自行在本地准备并通过参数指定。
+> - 本地数据与结果目录可通过环境变量（如 `SENS_ARCHIVE`）或命令行参数指定。
+> - `.gitignore` 已屏蔽 `database/`、`results/`、`logs/`、`work/` 等数据与结果目录。
 
 ---
 
@@ -78,7 +78,7 @@
 ## 三、目录结构（main 清理后）
 
 ```text
-水稻SA/
+.
 ├── README.md                          # 本文件：定位、评审结论、算法与复现说明
 ├── .gitignore                         # 屏蔽数据库/结果/文档/手稿等仅本地内容
 ├── .gitattributes                     # 数据不再入库（LFS 配置已停用）
@@ -124,7 +124,7 @@
         └── data/azimuth_1000guides.csv
 ```
 
-**明确不在 main 的内容**（全部位于本地存档）：`Rice-SA-TF/database/`、`Rice-SA-TF/results/`、`Rice-SA-TF/logs/`、`Rice-SA-TF/work/`、`/work/`、`/grant_docs/`、`/bg/`、`/crispr-vector-web/`、`/external_input_20261203/`、`/stage1_notes/`、`/stage2_notes/`、`/manual_cloning_notes/`、`/crispr_ge_input_pkg_20261202.md`、`/paralog_ko_plan_20261204.docx`、`/NOTICE_main.txt`。
+**不随 main 分发的内容**（仅保存在本地）：`Rice-SA-TF/database/`、`Rice-SA-TF/results/`、`Rice-SA-TF/logs/`、`Rice-SA-TF/work/`、`/work/` 等数据与结果目录。
 
 ---
 
@@ -179,7 +179,7 @@ python Rice-SA-TF/modules/crispr/phaseB_audit.py
 
 # 5) fusion audit 增强层（只读交叉审计；数据在何处就指向何处）
 python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
-  --rice-root "<archive>/Rice-SA-TF" \
+  --rice-root <archive>/Rice-SA-TF \
   --steps bcfd,isoform,genotyping,protocol --workers 8
 ```
 
@@ -209,7 +209,7 @@ python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
   - `LOC_Os09g24820 g1/g2`（Chr9:14812967 / 14812878）：位于 RAP-DB/Ensembl 注释的 UTR 而非 CDS；
   - 另有 15 条在 Ensembl 57 中非 constitutive 或表达加权覆盖 <1（含上述 4 条），最低覆盖 0.0。以上作为**人工复核项**提交（不自动改写正式集合，不自动拒绝）。
 - **aleph31 引物热力学 QC**：524 行扩增引物中 36 行带提示——30 行 `|ΔTm_NN|>4°C`、6 行 3′-二聚体风险、0 行 Tm 超出 50–68°C；建议优先复核这些引物对（详见本地 `genotyping_qc_details.tsv`）。
-- **启动子布局兼容性对比（信息性，非要求复核）**：项目既定约定、既有 `manual_cloning_notes/载体序列表.csv`（32 基因 / 64 盒全部为 OsU6a + OsU6c）、`constants.PROMOTER_CYCLE` 及 vfinal3_revision1 一致，现行布局均为 `OsU6a–OsU6c`，**按现行约定无需改动**。该对比仅说明“若实验室实物 kit 实际要求 2014 说明书 `OsU3–OsU6a` 布局”这一假设情形下的影响：44 个正式基因中 25 个的 19/20 nt spacer 规则会变化（当前 30 条 19 nt → 17 条）。该载体协议待确认项原已列在 vfinal3_revision1 自身的 `VECTOR_PROTOCOL_PENDING_ITEMS.txt`（VP-1），fusion 仅量化影响，不新增复核要求；实验室确认实物试剂盒与现行 OsU6a/OsU6c 体系一致后即可按现行结果执行。
+- **启动子布局兼容性对比（信息性，非要求复核）**：项目既定约定、既有载体序列表（32 基因 / 64 盒全部为 OsU6a + OsU6c）、`constants.PROMOTER_CYCLE` 及 vfinal3_revision1 一致，现行布局均为 `OsU6a–OsU6c`，**按现行约定无需改动**。该对比仅说明“若实验室实物 kit 实际要求 2014 说明书 `OsU3–OsU6a` 布局”这一假设情形下的影响：44 个正式基因中 25 个的 19/20 nt spacer 规则会变化（当前 30 条 19 nt → 17 条）。该载体协议待确认项原已列在 vfinal3_revision1 自身的 `VECTOR_PROTOCOL_PENDING_ITEMS.txt`（VP-1），fusion 仅量化影响，不新增复核要求；实验室确认实物试剂盒与现行 OsU6a/OsU6c 体系一致后即可按现行结果执行。
 - **重要原则**：以上都是只读审计信号，**不自动修改 vfinal3_revision1 的 88 条正式 guide、Phase B 引物与状态机，不降低/放宽任何硬约束**；任何变更需人工复核并走审批/重跑流程。
 
 ### 5.3 尚未并入的路线图（按优先级）
@@ -237,6 +237,6 @@ python Rice-SA-TF/modules/crispr/fusion/run_fusion_audit.py \
 
 ## 七、提交纪律
 
-- main 只允许提交方法/算法代码、配置、测试、环境与文档（README）；**禁止提交任何实验数据、数据库、结果表、日志、缓存、grant_docs、bg、执行说明、载体网页与手稿**。
+- main 只允许提交方法/算法代码、配置、测试、环境与文档（README）；**禁止提交任何实验数据、数据库、结果表、日志、缓存、内部文档、载体网页与手稿**。
 - 任何新结果请保存在本地 `Rice-SA-TF/results/`（已 gitignore），必要时通过本地归档/外部存储管理；不要再把 main 当作数据仓库。
 - 提交前请运行 `python -m pytest Rice-SA-TF/tests -q`，并确认 `git status` 中不包含任何数据文件。

@@ -4,6 +4,7 @@ pool and the 118-candidate original-gate pool (all 47 genes)."""
 from __future__ import annotations
 
 import csv
+import os
 import gzip
 import sys
 import time
@@ -17,7 +18,7 @@ for p in (str(CRISPR / "fusion"), str(CRISPR)):
 
 from isoform import RiceIsoformConcordance  # noqa: E402
 
-ARCH = Path(r"<archive>/Rice-SA-TF")
+ARCH = Path(os.environ.get("SENS_ARCHIVE", str(REPO.parent / "local_archive" / "Rice-SA-TF")))
 OUT = ARCH / "results" / "sensitivity_v1" / "experiment_B_isoform"
 OUT.mkdir(parents=True, exist_ok=True)
 
