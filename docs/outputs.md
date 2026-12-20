@@ -10,7 +10,7 @@
 |---|---|
 | `Rice-SA-TF/input/target_genes.csv` | 候选靶基因列表；列为 `gene_id, gene_name, expected_role` |
 | `Rice-SA-TF/config/config.yaml` | 项目配置：物种、参考基因组/注释路径、启动子/motif/表达参数等 |
-| `Rice-SA-TF/modules/crispr/data/` | 公开模型/权重：`cfd_data.json`、`rs2_model_nopos.json`、`deepspcas9.onnx`、`crispr_bulge/*.onnx` 等 |
+| `Rice-SA-TF/modules/crispr/data/` | 公开模型/权重：`cfd_data.json`、`rs2_model_nopos.json`、`crispr_bulge/*.onnx` 等（DeepSpCas9 权重不随仓库分发，需自行本地转换） |
 
 ### 1.2 外部数据输入
 

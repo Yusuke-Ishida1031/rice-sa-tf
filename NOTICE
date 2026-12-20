@@ -35,14 +35,17 @@ THIRD-PARTY COMPONENTS AND NOTICES
    permission notice. Please also cite Sheridan et al., bioRxiv
    2023.11.01.565099.
 
-2. DeepSpCas9 model weights
-   Location: Rice-SA-TF/modules/crispr/data/deepspcas9.onnx
+2. DeepSpCas9 model weights (NOT bundled)
+   Location: not included in this repository
    Source:   DeepGE / DeepSpCas9 (Kim HK et al., Sci Adv 5:eaax9249, 2019)
    Terms:    Academic non-commercial use only; redistribution is prohibited by
-             the upstream license. The converted ONNX file in this repository
-             is provided for academic non-commercial reproducibility only and
-             is NOT licensed under the Rice-SA-TF Academic Non-Commercial
-             License 1.0. Users must not redistribute these weights or use
+             the upstream license. The upstream archive can be obtained from
+             the DeepGE download page and converted locally into
+             Rice-SA-TF/modules/crispr/data/deepspcas9.onnx with
+             Rice-SA-TF/modules/crispr/convert_deepspcas9_onnx.py for academic
+             non-commercial reproducibility only. The converted ONNX file is
+             NOT licensed under the Rice-SA-TF Academic Non-Commercial
+             License 1.0; users must not redistribute these weights or use
              them for any commercial purpose, and must cite DeepGE and
              Kim et al. 2019.
 

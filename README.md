@@ -44,7 +44,7 @@ flowchart LR
 | 蛋白结构域注释 | 外部 Pfam/InterPro 注释 | 结构域覆盖与域内靶点筛选 |
 | 表达数据（可选） | 外部表达矩阵（如 PRJDB13649） | 表达加权异构体覆盖审计 |
 | 候选/同源表（可选） | `--candidates-tsv` / `--homologs-tsv` | 自定义候选池或旁系同源映射 |
-| 公开模型/权重 | `Rice-SA-TF/modules/crispr/data/` | CFD、RS2、DeepSpCas9、CRISPR-Bulge 模型文件 |
+| 公开模型/权重 | `Rice-SA-TF/modules/crispr/data/` | CFD、RS2、CRISPR-Bulge 模型文件；DeepSpCas9 权重不随仓库分发，需自行获取并本地转换（见 docs/usage.md） |
 | Phase A 结果 | `guides_selected.tsv` | Phase B 的输入 |
 | 骨架图谱 | SnapGene `.dna` 或 FASTA | `backbone_verify.py` / `vector_assembler.py` 的输入 |
 | 参考骨架（可选） | FASTA | 用于骨架差异核对 |
@@ -102,7 +102,7 @@ results/
 ## 仓库结构
 
 ```text
-Rice-SA-TF/
+.
 ├── README.md
 ├── LICENSE                  # Rice-SA-TF 学术非商用许可 1.0（英文正文）
 ├── NOTICE                   # 版权、强制署名与第三方组件声明
@@ -114,46 +114,47 @@ Rice-SA-TF/
 │   ├── vector_assembly.md   # 骨架核对与载体组装模块
 │   ├── usage.md             # 环境、数据、命令与测试
 │   └── contributions.md     # 团队贡献与模块来源
-├── run_pipeline.py          # 全流程入口
-├── config/config.yaml       # 项目配置
-├── environment/environment.yaml
-├── input/target_genes.csv   # 候选基因输入
-├── workflow/Snakefile       # Snakemake 工作流（模块 0–8）
-├── modules/
-│   ├── common/              # 公共读取/配置/日志/快照工具
-│   ├── gene_annotation/     # Module 1 基因注释
-│   ├── promoter/            # Module 2 启动子
-│   ├── motif/               # Module 3 motif 分析
-│   ├── expression/          # Module 4 表达证据
-│   ├── integration/         # Module 5 证据整合
-│   ├── report/              # Module 6 报告与质控
-│   ├── phylogeny/           # Module 7 系统发育
-│   ├── homology/            # Module 8 同源扫描
-│   └── crispr/              # 主干 CRISPR 算法
-│       ├── design_targets.py          # Phase A
-│       ├── design_primers.py          # Phase B
-│       ├── design_coknock.py          # 双基因共敲 4 盒载体
-│       ├── design_high_assoc.py       # 高关联单基因 2 盒载体
-│       ├── design_other_family.py     # 其他家族高关联载体
-│       ├── bsai_filter.py             # 内部 BsaI 硬过滤（含跨边界）
-│       ├── on_target.py / on_target_deep.py
-│       ├── off_target.py / bulge_scan.py / bulge_risk_audit.py / crispr_bulge_model.py
-│       ├── safety_gate.py / phaseB_audit.py / *reconciliation* / vfinal3r1_* 审计脚本
-│       ├── fusion/                    # 只读交叉审计与组装增强层
-│       │   ├── bcfd.py
-│       │   ├── thermo_bulge.py
-│       │   ├── isoform.py
-│       │   ├── genotyping_qc.py
-│       │   ├── protocol_compat.py
-│       │   ├── backbone_verify.py
-│       │   ├── vector_assembler.py
-│       │   ├── spanning_pcr.py
-│       │   └── run_fusion_audit.py
-│       └── data/                      # 公开模型/权重
-└── tests/
+└── Rice-SA-TF/
+    ├── run_pipeline.py          # 全流程入口
+    ├── config/config.yaml       # 项目配置
+    ├── environment/environment.yaml
+    ├── input/target_genes.csv   # 候选基因输入
+    ├── workflow/Snakefile       # Snakemake 工作流（模块 0–8）
+    ├── modules/
+    │   ├── common/              # 公共读取/配置/日志/快照工具
+    │   ├── gene_annotation/     # Module 1 基因注释
+    │   ├── promoter/            # Module 2 启动子
+    │   ├── motif/               # Module 3 motif 分析
+    │   ├── expression/          # Module 4 表达证据
+    │   ├── integration/         # Module 5 证据整合
+    │   ├── report/              # Module 6 报告与质控
+    │   ├── phylogeny/           # Module 7 系统发育
+    │   ├── homology/            # Module 8 同源扫描
+    │   └── crispr/              # 主干 CRISPR 算法
+    │       ├── design_targets.py          # Phase A
+    │       ├── design_primers.py          # Phase B
+    │       ├── design_coknock.py          # 双基因共敲 4 盒载体
+    │       ├── design_high_assoc.py       # 高关联单基因 2 盒载体
+    │       ├── design_other_family.py     # 其他家族高关联载体
+    │       ├── bsai_filter.py             # 内部 BsaI 硬过滤（含跨边界）
+    │       ├── on_target.py / on_target_deep.py
+    │       ├── off_target.py / bulge_scan.py / bulge_risk_audit.py / crispr_bulge_model.py
+    │       ├── safety_gate.py / phaseB_audit.py / *reconciliation* / vfinal3r1_* 审计脚本
+    │       ├── fusion/                    # 只读交叉审计与组装增强层
+    │       │   ├── bcfd.py
+    │       │   ├── thermo_bulge.py
+    │       │   ├── isoform.py
+    │       │   ├── genotyping_qc.py
+    │       │   ├── protocol_compat.py
+    │       │   ├── backbone_verify.py
+    │       │   ├── vector_assembler.py
+    │       │   ├── spanning_pcr.py
+    │       │   └── run_fusion_audit.py
+    │       └── data/                      # 公开模型/权重（DeepSpCas9 权重需本地转换）
+    └── tests/
 ```
 
-> 本仓库只保留方法与算法代码、配置、测试、环境与文档；不包含任何参考数据库、运行结果、实验文档或质粒数据文件。
+> main 分支只保留方法与算法代码、配置、测试、环境与文档；参考数据库、运行结果与实验数据不随 main 分发。
 
 ---
 
@@ -249,7 +250,7 @@ python Rice-SA-TF/modules/crispr/fusion/vector_assembler.py \
 - **禁止商用；商业使用需另行书面授权**：许可仅限学术研究、教学、个人学习与非营利科研机构的非商业研究。任何商业用途（包括营利机构内部研发、企业资助或控制的商业项目、纳入付费产品或服务、商业育种 / 种子生产 / 农业生物技术产品开发等）须事先取得团队书面授权：GitHub [@Yusuke-Ishida1031](https://github.com/Yusuke-Ishida1031) 或邮箱 Daijunwi@outlook.com。
 - **非商业使用必须注明贡献**：在论文、预印本、学位论文、会议报告、项目报告，以及对外分发的衍生代码 / 工具 / 流程文档中，必须在显著位置保留版权与许可声明，并写出下方固定署名句、引用本仓库；修改版须说明修改内容；对外分发的衍生版本必须继续采用同一许可（相同方式共享），不得删改原署名、改名冒充原创或暗示团队背书。
 - **引用**：引用元数据见 [CITATION.cff](CITATION.cff)，GitHub 仓库侧栏会显示 "Cite this repository"。
-- **第三方组件**：CRISPR-Bulge 权重（MIT，须保留其版权与许可声明）、DeepSpCas9 权重（学术非商用、禁止再分发）、可选 CRISOT（CC BY-NC 2.0 + PCT 专利）各自受其原许可约束，不因本仓库许可而放宽；完整清单见 [NOTICE](NOTICE)。
+- **第三方组件**：CRISPR-Bulge 权重（MIT，须保留其版权与许可声明）、DeepSpCas9 权重（不随仓库分发，需自行从 DeepGE 获取并本地转换；学术非商用、禁止再分发）、可选 CRISOT（CC BY-NC 2.0 + PCT 专利）各自受其原许可约束，不因本仓库许可而放宽；完整清单见 [NOTICE](NOTICE)。
 - **免责**：本仓库为计算设计与组装模拟结果，按现状提供、不作任何担保；不替代湿实验验证、受体材料核对与生物安全审查。
 
 必须写入的署名句：

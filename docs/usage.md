@@ -6,7 +6,7 @@
 
 - Python 3.11+；
 - 基础依赖见 `Rice-SA-TF/environment/environment.yaml`：numpy、scipy、pandas、matplotlib、pyyaml、snakemake、biopython 等；
-- `deepspcas9.onnx` 与 `crispr_bulge/*.onnx` 为纯 NumPy 推理，不需要 GPU；
+- `crispr_bulge/*.onnx` 为纯 NumPy 推理，不需要 GPU；DeepSpCas9 权重不随仓库分发，需自行从 DeepGE 下载页获取官方归档并用 `convert_deepspcas9_onnx.py` 本地转换为 `deepspcas9.onnx`（见 `on_target_deep.py` 说明）；
 - `fusion/vector_assembler.py` 需要 `biopython`；
 - 可选：CRISOT（`crisot_score.py` 与 `candidate_crisot_screen.py` 需要 `--crisot-dir` 指向自行准备的官方 CRISOT 副本）。
 
@@ -26,7 +26,7 @@ conda activate rice-sa-tf
 | 表达数据（如 PRJDB13649） | 表达加权异构体覆盖审计 |
 | 蛋白结构域注释（Pfam/InterPro） | 结构域覆盖筛选 |
 | 候选/同源表（可选） | 自定义候选池或旁系映射 |
-| 模型权重 | 仓库 `Rice-SA-TF/modules/crispr/data/` 已包含 CFD、RS2、DeepSpCas9、CRISPR-Bulge 等公开模型/权重 |
+| 模型权重 | 仓库 `Rice-SA-TF/modules/crispr/data/` 已包含 CFD、RS2、CRISPR-Bulge 等公开模型/权重；DeepSpCas9 权重需自行本地转换 |
 | 质粒模板 FASTA | `vector_assembler.py` 构建 gRNA 表达盒 |
 | 骨架图谱（SnapGene `.dna` 或 FASTA） | `backbone_verify.py` / `vector_assembler.py` |
 
