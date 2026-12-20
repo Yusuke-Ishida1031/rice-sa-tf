@@ -17,14 +17,13 @@
 
 ```mermaid
 flowchart LR
-  A["47 个候选 SA-TF<br/>94 个 guide 槽位"] --> B["Phase A<br/>硬约束准入"]
-  B --> C["44 基因 / 88 guide<br/>正式集合（冻结）"]
-  C --> D["Phase B<br/>引物 · 表达盒 · 组装方案"]
-  D --> E["实际 Pubi-H 骨架<br/>Golden Gate 组装"]
-  E --> F["44 个环状质粒<br/>660 项复核 PASS"]
-  C --> G["只读 Fusion 审计<br/>bCFD · 热力学 · RAP-DB · 引物 QC"]
-  G --> H["T0 / T1 watchlist<br/>湿实验优先复核"]
-  H -. 不自动修改 .-> C
+  A["47 候选 / 94 guide 槽位"] --> B["Phase A 硬约束准入"]
+  B --> C["44 基因 / 88 guide"]
+  C --> D["Phase B 引物与表达盒"]
+  D --> E["Pubi-H 骨架组装"]
+  E --> F["44 环状质粒 / 660 项 PASS"]
+  C --> G["只读 Fusion 审计"]
+  G --> H["T0 / T1 watchlist"]
 ```
 
 ## 3. Phase A：全基因组靶点设计与硬约束准入
@@ -82,9 +81,9 @@ Phase A 输出四态状态机：
 
 这 3 个基因保留为已纳入 Phase B 的辅助设计，`conditional` 标注与 caveat 不变；它们也是后续 T0/T1 复核的重点对象。
 
-### 3.5 与 aleph31 Pro V2 47 基因候选池的关系
+### 3.5 与 @Aleph31 的 Pro V2 47 基因候选池的关系
 
-团队评估过 aleph31 Pro V2 的 47 基因 / 45 载体扩展版本。该版本覆盖更广、工程交付完整，但重新纳入了本次排除的 3 个基因，并存在 17/45 框内删除（含超大片段或结构域损失）、部分基因域外切点、独立 bCFD 仍有非共敲 >0.6 信号等问题。因此它保留为**候选升级池**，不并入本次正式集合；未来若做 v5 扩展，需要逐项人工审批。
+团队评估过 @Aleph31 的 Pro V2 扩展版本（47 基因 / 45 载体）。该版本覆盖更广、工程交付完整，但重新纳入了本次排除的 3 个基因，并存在 17/45 框内删除（含超大片段或结构域损失）、部分基因域外切点、独立 bCFD 仍有非共敲 >0.6 信号等问题。因此它保留为**候选升级池**，不并入本次正式集合；未来若做 v5 扩展，需要逐项人工审批。
 
 ## 4. Phase B：引物、表达盒与组装方案
 
@@ -133,15 +132,15 @@ Phase B 为 44 个正式基因的 88 个表达盒生成完整构建方案：
 
 | 模块 | 贡献来源 | 功能 | 是否改变主干准入 |
 |---|---|---|---|
-| `bcfd.py` | wujiaqin（May-597） | 全基因组 bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 评分；区域 brute-force 交叉核查 | 否 |
-| `thermo_bulge.py` | aleph31 | CRISPRoff/uCRISPR R-loop 热力学 bulge 第二模型（NGG+NAG+NGA；只读第二模型会签） | 否 |
-| `isoform.py` | aleph31 | RAP-DB 2026 / Ensembl Plants 57 / PRJDB13649 剪接体一致性与表达加权覆盖审计 | 否 |
-| `genotyping_qc.py` | aleph31 | SantaLucia NN Tm、全长反平行发夹、3′-锚定自/异二聚体 QC | 否 |
-| `protocol_compat.py` | wujiaqin + wuhaoyu | 2014 说明书 `U3–U6a` vs 现行 `OsU6a–OsU6c` 启动子布局兼容性对比（信息性） | 否 |
-| `backbone_verify.py` | 本项目 | SnapGene `.dna`/FASTA 解析、与 KR029109 精确差异、Golden Gate 接口与 Phase B 兼容性核对 | 否 |
-| `vector_assembler.py` | aleph31 | Zeng 2018 Method-2 + BsaI Golden Gate 完整环状质粒组装；支持自定义骨架图谱；Biopython 独立复核 | 否 |
-| `spanning_pcr.py` | 本项目整合 | 基于既有 Phase B `amplicon_primers.tsv` 的 T0 跨切口缺失 PCR 方案（不新设计引物） | 否 |
-| `run_fusion_audit.py` | 本项目整合 | 统一 CLI：`--steps bcfd,thermo_bulge,isoform,genotyping,protocol,spanning_pcr,consensus` | 否 |
+| `bcfd.py` | @May-597 | 全基因组 bulge（1–2 nt，≤4 错配，NGG，双链）穷举扫描 + 透明 bCFD 评分；区域 brute-force 交叉核查 | 否 |
+| `thermo_bulge.py` | @Aleph31 | CRISPRoff/uCRISPR R-loop 热力学 bulge 第二模型（NGG+NAG+NGA；只读第二模型会签） | 否 |
+| `isoform.py` | @Aleph31 | RAP-DB 2026 / Ensembl Plants 57 / PRJDB13649 剪接体一致性与表达加权覆盖审计 | 否 |
+| `genotyping_qc.py` | @Aleph31 | SantaLucia NN Tm、全长反平行发夹、3′-锚定自/异二聚体 QC | 否 |
+| `protocol_compat.py` | @May-597 + @why666-big | 2014 说明书 `U3–U6a` vs 现行 `OsU6a–OsU6c` 启动子布局兼容性对比（信息性） | 否 |
+| `backbone_verify.py` | @Yusuke-Ishida1031 | SnapGene `.dna`/FASTA 解析、与 KR029109 精确差异、Golden Gate 接口与 Phase B 兼容性核对 | 否 |
+| `vector_assembler.py` | @Aleph31 | Zeng 2018 Method-2 + BsaI Golden Gate 完整环状质粒组装；支持自定义骨架图谱；Biopython 独立复核 | 否 |
+| `spanning_pcr.py` | @Yusuke-Ishida1031 | 基于既有 Phase B `amplicon_primers.tsv` 的 T0 跨切口缺失 PCR 方案（不新设计引物） | 否 |
+| `run_fusion_audit.py` | @Yusuke-Ishida1031 | 统一 CLI：`--steps bcfd,thermo_bulge,isoform,genotyping,protocol,spanning_pcr,consensus` | 否 |
 
 ### 6.1 双模型 consensus 分层
 
