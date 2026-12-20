@@ -25,6 +25,13 @@ the canonical vfinal3_revision1 pipeline, without relaxing any admission gate:
   ``vector_assembler_zeng2018.py``): complete Zeng 2018 Method-2 + BsaI Golden
   Gate circular plasmid simulator/assembler with custom backbone support
   (SnapGene ``.dna``/FASTA) and an independent Biopython re-parse verifier.
-- ``run_fusion_audit.py``: CLI orchestration; all outputs stay in the local
-  data directory (never committed to main).
+- ``thermo_bulge.py`` (adapted from aleph31 Pro V2 ``offtarget_pro.py``):
+  CRISPRoff/uCRISPR R-loop thermodynamic bulge second model (Sugimoto 1995 /
+  SantaLucia 1998 / positional Cas9 penalties / Boltzmann occupancy), used
+  read-only as a second-model bulge audit alongside wujiaqin bCFD.
+- ``spanning_pcr.py``: read-only T0 spanning-deletion PCR plan derived from
+  existing Phase B amplicon primers (no new primer design, no design changes).
+- ``run_fusion_audit.py``: CLI orchestration including dual-model consensus
+  (``final_guide_audit.tsv``); all outputs stay in the local data directory
+  (never committed to main).
 """
