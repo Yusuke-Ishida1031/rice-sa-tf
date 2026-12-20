@@ -19,7 +19,7 @@ import pandas as pd
 
 ARCH = Path(os.environ.get(
     "SENS_ARCHIVE",
-    r"<archive>/Rice-SA-TF"))
+    str(Path(__file__).resolve().parents[4].parent / "local_archive" / "Rice-SA-TF")))
 OUT_ROOT = ARCH / "results" / "sensitivity_v1"
 DAIJUNWEI = ARCH / "results" / "09_crispr" / "daijunwei"
 FUSION = DAIJUNWEI / "fusion_audit_vfinal3_revision1"
